@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-serif: "Lora", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #ffffff;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+/* Tactile archival paper grain overlay (pure SVG data URI, zero external calls) */
+.paper-grain {
+  background-color: #fbf8f1;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.045'/%3E%3C/svg%3E");
+}
+
+/* StPageFlip refinement: natural paper-book shadow on white canvas */
+.stf__parent {
+  margin: 0 auto;
+}
+
+.stf__wrapper {
+  filter: drop-shadow(0 18px 34px rgba(28, 25, 23, 0.14)) drop-shadow(0 4px 10px rgba(28, 25, 23, 0.08));
+}
+
+.stf__item {
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: inset 0 0 0 1px rgba(120, 113, 108, 0.22);
+}
+
+/* Center spine crease shadows for left & right pages inside StPageFlip */
+.book-page-left .spine-crease-shadow {
+  background: linear-gradient(
+    to left,
+    rgba(28, 22, 16, 0.22) 0%,
+    rgba(28, 22, 16, 0.08) 5%,
+    rgba(28, 22, 16, 0.02) 14%,
+    transparent 28%
+  );
+}
+
+.book-page-right .spine-crease-shadow {
+  background: linear-gradient(
+    to right,
+    rgba(28, 22, 16, 0.22) 0%,
+    rgba(28, 22, 16, 0.08) 5%,
+    rgba(28, 22, 16, 0.02) 14%,
+    transparent 28%
+  );
+}
+
+/* Custom subtle scrollbars for page body overflow */
+.subtle-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.35);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}

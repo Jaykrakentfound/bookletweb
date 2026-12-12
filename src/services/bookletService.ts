@@ -1,0 +1,386 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { auth, db, handleFirestoreError, OperationType, storage } from '../firebase';
+import type { BookPage } from '../types/booklet';
+
+export interface SharedBookletRecord {
+  id: string;
+  ownerId: string;
+  title: string;
+  pages: BookPage[];
+  updatedAtMs?: number;
+}
+
+function sanitizeUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return undefined;
+  }
+  return trimmed.slice(0, 1000);
+}
+
+function sanitizePagesForFirestore(pages: BookPage[]): BookPage[] {
+  return pages.slice(0, 24).map((page, idx) => {
+    const cleanLayout: BookPage['layout'] =
+      page.layout === 'video' ? 'video' : page.layout === 'cover' ? 'cover' : 'image';
+    const clean: BookPage = {
+      id: (page.id || `page-${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `page-${idx + 1}`,
+      layout: cleanLayout,
+      title: (page.title || `Page ${idx + 1}`).trim().slice(0, 120) || `Page ${idx + 1}`,
+    };
+    const img = sanitizeUrl(page.imageUrl);
+    const vid = sanitizeUrl(page.videoUrl);
+    const logo = sanitizeUrl(page.logoUrl);
+    if (img) clean.imageUrl = img;
+    if (vid) clean.videoUrl = vid;
+    if (logo) clean.logoUrl = logo;
+    if (typeof page.logoX === 'number' && Number.isFinite(page.logoX)) {
+      clean.logoX = Math.round(Math.max(0, Math.min(100, page.logoX)) * 10) / 10;
+    }
+    if (typeof page.logoY === 'number' && Number.isFinite(page.logoY)) {
+      clean.logoY = Math.round(Math.max(0, Math.min(100, page.logoY)) * 10) / 10;
+    }
+    if (typeof page.logoScale === 'number' && Number.isFinite(page.logoScale)) {
+      clean.logoScale = Math.round(Math.max(10, Math.min(100, page.logoScale)) * 10) / 10;
+    }
+    return clean;
+  });
+}
+
+function generateShareId(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `bk_${rand}`;
+}
+
+function parseTimestampMs(val: unknown): number {
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
+export function buildShareLink(bookletId: string): string {
+  const encodedId = encodeURIComponent(bookletId);
+  if (typeof window === 'undefined') {
+    return `?book=${encodedId}`;
+  }
+  const { origin, pathname } = window.location;
+  const cleanedPath = (pathname || '/')
+    .replace(/\/404(?:\.html)?\/?$/i, '/')
+    .replace(/\/index\.html\/?$/i, '/');
+  const normalizedPath = cleanedPath.endsWith('/') ? cleanedPath : `${cleanedPath}/`;
+  const base =
+    origin && origin !== 'null'
+      ? `${origin}${normalizedPath}`
+      : normalizedPath;
+  return `${base}?book=${encodedId}`;
+}
+
+export async function fetchSharedBooklet(bookletId: string): Promise<SharedBookletRecord | null> {
+  if (!/^[a-zA-Z0-9_-]{6,128}$/.test(bookletId)) {
+    return null;
+  }
+  const path = `booklets/${bookletId}`;
+  try {
+    const snap = await getDoc(doc(db, 'booklets', bookletId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const rawPages = Array.isArray(data.pages) ? (data.pages as BookPage[]) : [];
+    if (rawPages.length < 2) return null;
+    return {
+      id: snap.id,
+      ownerId: String(data.ownerId || ''),
+      title: String(data.title || 'Shared Booklet'),
+      pages: rawPages,
+      updatedAtMs: parseTimestampMs(data.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function listUserBooklets(ownerId: string): Promise<SharedBookletRecord[]> {
+  const path = 'booklets';
+  try {
+    const q = query(
+      collection(db, 'booklets'),
+      where('ownerId', '==', ownerId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const records: SharedBookletRecord[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      const rawPages = Array.isArray(data.pages) ? (data.pages as BookPage[]) : [];
+      if (rawPages.length >= 2) {
+        records.push({
+          id: docSnap.id,
+          ownerId: String(data.ownerId || ownerId),
+          title: String(data.title || 'Untitled Booklet'),
+          pages: rawPages,
+          updatedAtMs: parseTimestampMs(data.updatedAt) || parseTimestampMs(data.createdAt),
+        });
+      }
+    });
+    records.sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+    return records;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteSharedBooklet(bookletId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Please sign in with a verified Google account to delete booklets.');
+  }
+  if (!/^[a-zA-Z0-9_-]{6,128}$/.test(bookletId)) {
+    throw new Error('Invalid booklet ID.');
+  }
+  const path = `booklets/${bookletId}`;
+  try {
+    await deleteDoc(doc(db, 'booklets', bookletId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveSharedBooklet(params: {
+  existingId?: string | null;
+  existingOwnerId?: string | null;
+  forceCreateNew?: boolean;
+  title: string;
+  pages: BookPage[];
+}): Promise<SharedBookletRecord> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Please sign in with a verified Google account to save and share.');
+  }
+
+  const localOnlyIdx = params.pages.findIndex((p) => {
+    const urlsToCheck =
+      p.layout === 'video'
+        ? [p.videoUrl]
+        : p.layout === 'cover'
+          ? [p.imageUrl, p.logoUrl]
+          : [p.imageUrl];
+    return urlsToCheck.some((u) => Boolean(u && (u.startsWith('blob:') || u.startsWith('data:'))));
+  });
+  if (localOnlyIdx !== -1) {
+    throw new Error(
+      `Page ${localOnlyIdx + 1} uses a local device file preview that cannot be opened from a share link. Paste a public image, logo, or video URL on Page ${localOnlyIdx + 1} before sharing.`
+    );
+  }
+
+  const sanitizedPages = sanitizePagesForFirestore(params.pages);
+  if (sanitizedPages.length < 2) {
+    throw new Error('A booklet needs at least 2 pages.');
+  }
+
+  const cleanTitle = (params.title || 'Shared Booklet').trim().slice(0, 120) || 'Shared Booklet';
+  const canUpdateExisting =
+    !params.forceCreateNew &&
+    Boolean(params.existingId) &&
+    Boolean(params.existingOwnerId) &&
+    params.existingOwnerId === user.uid;
+
+  if (canUpdateExisting && params.existingId) {
+    const path = `booklets/${params.existingId}`;
+    try {
+      await updateDoc(doc(db, 'booklets', params.existingId), {
+        title: cleanTitle,
+        pages: sanitizedPages,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        id: params.existingId,
+        ownerId: user.uid,
+        title: cleanTitle,
+        pages: sanitizedPages,
+        updatedAtMs: Date.now(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  const newId = generateShareId();
+  const path = `booklets/${newId}`;
+  try {
+    await setDoc(doc(db, 'booklets', newId), {
+      ownerId: user.uid,
+      title: cleanTitle,
+      pages: sanitizedPages,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: newId,
+      ownerId: user.uid,
+      title: cleanTitle,
+      pages: sanitizedPages,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function formatServiceError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
+  const msg = err.message.trim();
+  if (
+    msg.includes('storage/unknown') ||
+    msg.includes('storage/bucket-not-found') ||
+    msg.includes('storage/project-not-found') ||
+    msg.includes('storage/unauthorized') ||
+    msg.includes('storage/unauthenticated') ||
+    msg.includes('storage/object-not-found') ||
+    msg.includes('storage/retry-limit-exceeded')
+  ) {
+    return 'Upload endpoint is missing here (static drag-and-drop deploys do not run Netlify Functions) and Firebase Storage is not enabled. Deploy the repo via Git or Netlify CLI so /api/upload runs with Netlify Blobs, or paste a public URL.';
+  }
+  if (msg.includes('auth/unauthorized-domain')) {
+    return 'This site domain is not authorized for Google Sign-In yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+  }
+  if (msg.includes('auth/popup-blocked')) {
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+  }
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'Google Sign-In was closed before finishing. Please try again.';
+  }
+  if (msg.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(msg) as { error?: string };
+      if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+        if (parsed.error.includes('Missing or insufficient permissions')) {
+          return 'Permission denied. Please make sure you are signed in with your Google account.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // Fall through to raw message
+    }
+  }
+  return msg;
+}
+
+function toFullUrl(rawUrl: string): string {
+  if (typeof window === 'undefined') return rawUrl;
+  try {
+    return new URL(rawUrl, window.location.origin).toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function uploadToFirebaseStorageFallback(
+  file: File,
+  kind: 'image' | 'video'
+): Promise<{ url: string; kind: 'image' | 'video'; isLocalPreview: boolean }> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error(
+      'Upload server is unavailable here. Sign in with Google to save media to cloud storage, or paste a public URL.'
+    );
+  }
+  const safeName =
+    file.name
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || `media-${Date.now()}`;
+  const storagePath = `uploads/${user.uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
+  const storageRef = ref(storage, storagePath);
+  await uploadBytes(storageRef, file, {
+    contentType: file.type || (kind === 'video' ? 'video/mp4' : 'image/png'),
+  });
+  const url = await getDownloadURL(storageRef);
+  return { url, kind, isLocalPreview: false };
+}
+
+export async function uploadMediaFile(
+  file: File,
+  options?: { skipCloudFallback?: boolean }
+): Promise<{ url: string; kind: 'image' | 'video'; isLocalPreview: boolean }> {
+  const kind: 'image' | 'video' = file.type.startsWith('video/') ? 'video' : 'image';
+  const skipCloudFallback = options?.skipCloudFallback ?? false;
+
+  const formData = new FormData();
+  formData.append('file', file);
+
+  let response: Response;
+  try {
+    response = await fetch('/api/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  } catch {
+    if (skipCloudFallback) {
+      throw new Error('Local upload endpoint unavailable.');
+    }
+    return uploadToFirebaseStorageFallback(file, kind);
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const text = await response.text();
+  const trimmed = text.trim();
+
+  if (
+    response.status === 404 ||
+    response.status === 405 ||
+    response.status === 501 ||
+    contentType.includes('text/html') ||
+    trimmed.startsWith('<')
+  ) {
+    if (skipCloudFallback) {
+      throw new Error('Local upload endpoint unavailable.');
+    }
+    return uploadToFirebaseStorageFallback(file, kind);
+  }
+
+  let parsed: { url?: string; kind?: 'image' | 'video'; error?: string } | null = null;
+  if (trimmed.length > 0) {
+    try {
+      parsed = JSON.parse(trimmed) as { url?: string; kind?: 'image' | 'video'; error?: string };
+    } catch {
+      if (!response.ok) {
+        throw new Error(`Upload failed (HTTP ${response.status}).`);
+      }
+      throw new Error('The upload server returned an unexpected response.');
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 413) {
+      throw new Error(
+        parsed?.error || 'The file is too large for the server to accept (HTTP 413).'
+      );
+    }
+    throw new Error(
+      parsed?.error || `The upload server could not complete the request (HTTP ${response.status}).`
+    );
+  }
+
+  if (!parsed?.url || !parsed?.kind) {
+    throw new Error(parsed?.error || 'Upload response was missing media details.');
+  }
+
+  return { url: toFullUrl(parsed.url), kind: parsed.kind, isLocalPreview: false };
+}
