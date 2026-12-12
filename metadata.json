@@ -1,0 +1,8 @@
+{
+  "name": "Remix Folio \u0026 Spine",
+  "description": "Interactive 3D page-flip booklet reader and studio featuring corner-peel physics, embedded MP4 and YouTube videos, tactile paper grain, and live page editing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

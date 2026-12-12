@@ -1,0 +1,47 @@
+{
+  "entities": {
+    "Booklet": {
+      "title": "Booklet",
+      "description": "A shareable interactive page-flip booklet composed of image, video, and optional cover pages with a logo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who created the shared booklet.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the booklet.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "pages": {
+          "type": "array",
+          "description": "Ordered array of 2 to 24 media pages (image, video, or cover with optional logoUrl, logoX, logoY, logoScale; no base64 blobs)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the booklet was shared."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": ["ownerId", "title", "pages", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/booklets/{bookletId}": {
+      "schema": {
+        "$ref": "#/entities/Booklet"
+      },
+      "description": "Shareable photo and video booklets readable by link ID and editable only by their verified owner."
+    }
+  }
+}

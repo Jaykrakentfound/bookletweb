@@ -1,0 +1,102 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOwnerId(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeMediaUrl(url) {
+      return url is string && url.size() >= 1 && url.size() <= 1000 && !url.matches('^data:.*');
+    }
+
+    function isValidPage(page) {
+      return page is map
+        && page.keys().hasAll(['id', 'layout', 'title'])
+        && page.keys().hasOnly(['id', 'layout', 'title', 'imageUrl', 'videoUrl', 'logoUrl', 'logoX', 'logoY', 'logoScale'])
+        && page.id is string
+        && page.id.size() >= 1
+        && page.id.size() <= 64
+        && page.layout is string
+        && (page.layout == 'image' || page.layout == 'video' || page.layout == 'cover')
+        && page.title is string
+        && page.title.size() >= 1
+        && page.title.size() <= 120
+        && (!('imageUrl' in page) || page.imageUrl == null || isSafeMediaUrl(page.imageUrl))
+        && (!('videoUrl' in page) || page.videoUrl == null || isSafeMediaUrl(page.videoUrl))
+        && (!('logoUrl' in page) || page.logoUrl == null || isSafeMediaUrl(page.logoUrl))
+        && (!('logoX' in page) || page.logoX == null || (page.logoX is number && page.logoX >= 0 && page.logoX <= 100))
+        && (!('logoY' in page) || page.logoY == null || (page.logoY is number && page.logoY >= 0 && page.logoY <= 100))
+        && (!('logoScale' in page) || page.logoScale == null || (page.logoScale is number && page.logoScale >= 10 && page.logoScale <= 100));
+    }
+
+    function isValidBooklet(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'pages', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'pages', 'createdAt', 'updatedAt'])
+        && isValidOwnerId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.pages is list
+        && data.pages.size() >= 2
+        && data.pages.size() <= 24
+        && isValidPage(data.pages[0])
+        && isValidPage(data.pages[1])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /booklets/{bookletId} {
+      // Single-document lookup by exact share ID (no PII stored in booklet docs)
+      allow get: if isValidId(bookletId);
+
+      // Only signed-in owners can list their own booklets
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(bookletId)
+        && isValidBooklet(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(bookletId)
+        && isValidBooklet(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pages', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(bookletId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}
