@@ -243,8 +243,18 @@ export async function saveSharedBooklet(params: {
 }
 
 export function formatServiceError(err: unknown, fallback: string): string {
-  if (!(err instanceof Error) || !err.message) return fallback;
-  const msg = err.message.trim();
+  const errCode =
+    typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const errMsg =
+    err instanceof Error && err.message
+      ? err.message.trim()
+      : typeof err === 'string'
+        ? err.trim()
+        : '';
+  const msg = `${errCode} ${errMsg}`.trim();
+  if (!msg) return fallback;
   if (
     msg.includes('storage/unknown') ||
     msg.includes('storage/bucket-not-found') ||
@@ -257,17 +267,36 @@ export function formatServiceError(err: unknown, fallback: string): string {
     return 'Upload endpoint is missing here (static drag-and-drop deploys do not run Netlify Functions) and Firebase Storage is not enabled. Deploy the repo via Git or Netlify CLI so /api/upload runs with Netlify Blobs, or paste a public URL.';
   }
   if (msg.includes('auth/unauthorized-domain')) {
-    return 'This site domain is not authorized for Google Sign-In yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+    const host =
+      typeof window !== 'undefined' && window.location.hostname
+        ? window.location.hostname
+        : 'this domain';
+    return `Domain "${host}" is not authorized for Google Sign-In in Firebase. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'Google Sign-In is disabled in this Firebase project. Enable Google under Firebase Console -> Authentication -> Sign-in method.';
   }
   if (msg.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    return 'Sign-in popup was blocked by your browser or preview frame. Allow popups, open in a new tab, or use Redirect Sign-In.';
   }
-  if (msg.includes('auth/popup-closed-by-user')) {
-    return 'Google Sign-In was closed before finishing. Please try again.';
+  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+    return 'Google Sign-In window was closed before finishing. If your browser blocks popups or third-party cookies, try Redirect Sign-In below.';
   }
-  if (msg.startsWith('{')) {
+  if (msg.includes('auth/operation-not-supported-in-this-environment')) {
+    return 'Popup sign-in is not supported in this embedded frame. Open the app in a new tab and sign in there.';
+  }
+  if (msg.includes('auth/web-storage-unsupported')) {
+    return 'Browser storage/cookies are blocked in this window, which prevents Google Sign-In. Enable site cookies or open in a regular browser window.';
+  }
+  if (msg.includes('auth/network-request-failed')) {
+    return 'Network error while contacting Google Sign-In. Check your connection and try again.';
+  }
+  if (msg.includes('auth/invalid-api-key') || msg.includes('auth/app-not-authorized')) {
+    return 'Firebase configuration error for Google Sign-In. Please check your Firebase project settings.';
+  }
+  if (errMsg.startsWith('{')) {
     try {
-      const parsed = JSON.parse(msg) as { error?: string };
+      const parsed = JSON.parse(errMsg) as { error?: string };
       if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
         if (parsed.error.includes('Missing or insufficient permissions')) {
           return 'Permission denied. Please make sure you are signed in with your Google account.';
@@ -278,7 +307,82 @@ export function formatServiceError(err: unknown, fallback: string): string {
       // Fall through to raw message
     }
   }
-  return msg;
+  return errMsg || errCode || fallback;
+}
+
+async function probeEndpointReachable(
+  url: string,
+  mode: RequestMode = 'no-cors',
+  timeoutMs = 3500
+): Promise<boolean> {
+  if (typeof fetch !== 'function') return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      mode,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return mode === 'no-cors' ? true : res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function diagnoseAuthNetworkError(err?: unknown): Promise<string> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'Your device appears to be offline. Reconnect to the internet and try again.';
+  }
+
+  const customDataMsg =
+    typeof err === 'object' &&
+    err !== null &&
+    'customData' in err &&
+    typeof (err as { customData?: { message?: unknown } }).customData?.message === 'string'
+      ? String((err as { customData: { message: string } }).customData.message)
+      : '';
+
+  const apiKey = auth.app.options.apiKey;
+  const authDomain = auth.app.options.authDomain || 'peta-conquest-nlzxc.firebaseapp.com';
+  const targets: Array<{ label: string; url: string; mode: RequestMode }> = [
+    { label: 'apis.google.com', url: 'https://apis.google.com/js/api.js', mode: 'no-cors' },
+    {
+      label: authDomain,
+      url: `https://${authDomain}/__/auth/iframe`,
+      mode: 'no-cors',
+    },
+    apiKey
+      ? {
+          label: 'identitytoolkit.googleapis.com',
+          url: `https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(apiKey)}`,
+          mode: 'cors',
+        }
+      : {
+          label: 'identitytoolkit.googleapis.com',
+          url: 'https://identitytoolkit.googleapis.com/',
+          mode: 'no-cors',
+        },
+  ];
+
+  const results = await Promise.all(
+    targets.map(async (t) => ({ label: t.label, ok: await probeEndpointReachable(t.url, t.mode) }))
+  );
+  const blocked = results.filter((r) => !r.ok).map((r) => r.label);
+
+  if (blocked.length > 0) {
+    return `Your browser or network blocked ${blocked.join(', ')}. Turn off ad blockers, Brave Shields, VPN/DNS filters, or switch networks and try again.`;
+  }
+
+  const isFramed = typeof window !== 'undefined' && window.self !== window.top;
+  if (isFramed) {
+    return 'Google Sign-In could not connect from inside this embedded preview. Open the site in a full browser tab and try again.';
+  }
+
+  const hint = customDataMsg ? ` (${customDataMsg})` : '';
+  return `Google Sign-In could not complete the connection${hint}. Refresh the page, allow popups and cookies for this site, and disable any ad or tracking blocker before trying again.`;
 }
 
 function toFullUrl(rawUrl: string): string {
