@@ -16,7 +16,6 @@ interface FlipBookReaderProps {
   bookTitle: string;
   initialPage?: number;
   isMuted: boolean;
-  singlePage?: boolean;
   isCoverEditable?: boolean;
   onUpdateCoverLogo?: (
     pageId: string,
@@ -61,7 +60,6 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       bookTitle,
       initialPage = 0,
       isMuted,
-      singlePage = false,
       isCoverEditable = false,
       onUpdateCoverLogo,
       onPageChange,
@@ -81,9 +79,8 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
     const hasCover = pages[0]?.layout === 'cover';
 
     const structuralKey = useMemo(
-      () =>
-        `${singlePage ? 'single' : 'spread'}|${pages.map((p) => `${p.id}:${p.layout}`).join('|')}`,
-      [pages, singlePage]
+      () => pages.map((p) => `${p.id}:${p.layout}`).join('|'),
+      [pages]
     );
 
     const pauseHiddenVideos = (activeIndex: number) => {
@@ -91,10 +88,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       if (!container) return;
 
       const visibleIndices = new Set<number>();
-      const isPortrait = singlePage || pageFlipRef.current?.getOrientation() === 'portrait';
-      if (isPortrait) {
-        visibleIndices.add(activeIndex);
-      } else if (hasCover) {
+      if (hasCover) {
         if (activeIndex === 0) {
           visibleIndices.add(0);
         } else {
@@ -145,17 +139,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
           pageFlipRef.current?.flipNext();
         },
         flipPrev: () => {
-          const instance = pageFlipRef.current;
-          if (!instance) return;
-          if (instance.getOrientation() === 'portrait') {
-            const ctrl = instance.getFlipController() as InternalFlipController | null;
-            const rect = instance.getBoundsRect();
-            if (ctrl && rect) {
-              ctrl.flip({ x: rect.left + rect.pageWidth + 12, y: rect.top + 8 });
-              return;
-            }
-          }
-          instance.flipPrev();
+          pageFlipRef.current?.flipPrev();
         },
         flipToPage: (targetIdx: number) => {
           const instance = pageFlipRef.current;
@@ -189,20 +173,20 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       const safeStartPage = Math.max(0, Math.min(currentPageRef.current, pages.length - 1));
 
       const pageFlip = new PageFlip(mountTarget, {
-        width: singlePage ? 460 : 480,
-        height: singlePage ? 575 : 600,
+        width: 480,
+        height: 600,
         size: 'stretch',
-        minWidth: singlePage ? 280 : 260,
-        maxWidth: singlePage ? 460 : 520,
-        minHeight: singlePage ? 350 : 340,
-        maxHeight: singlePage ? 575 : 640,
+        minWidth: 260,
+        maxWidth: 520,
+        minHeight: 340,
+        maxHeight: 640,
         drawShadow: true,
         maxShadowOpacity: 0.42,
         flippingTime: 780,
         usePortrait: true,
         startZIndex: 0,
         autoSize: true,
-        showCover: singlePage ? false : hasCover,
+        showCover: hasCover,
         mobileScrollSupport: false,
         clickEventForward: true,
         useMouseEvents: true,
@@ -219,7 +203,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
         mountTarget.style.transition = animate
           ? 'transform 780ms cubic-bezier(0.22, 1, 0.36, 1)'
           : 'none';
-        if (singlePage || !hasCover) {
+        if (!hasCover) {
           mountTarget.style.transform = 'translateX(0px)';
           return;
         }
@@ -265,7 +249,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
         const origAnimateFlippingTo = flipCtrl.animateFlippingTo.bind(flipCtrl);
 
         flipCtrl.animateFlippingTo = (start, dest, isTurned, needReset) => {
-          if (isTurned && hasCover && !singlePage) {
+          if (isTurned && hasCover) {
             const dir = flipCtrl.calc?.getDirection?.();
             const cur = pageFlip.getCurrentPageIndex();
             let predictedIdx = cur;
@@ -301,12 +285,10 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
           }
           if (activeTurnZone === 'middle') {
             const rect = pageFlip.getBoundsRect();
-            const leftBound =
-              pageFlip.getOrientation() === 'portrait' ? rect.left + rect.pageWidth : rect.left;
             const dir = flipCtrl.calc?.getDirection?.();
             const clampedX =
               dir === 1
-                ? Math.max(globalPos.x, leftBound + 16)
+                ? Math.max(globalPos.x, rect.left + 16)
                 : Math.min(globalPos.x, rect.left + rect.width - 16);
             origFold({ x: clampedX, y: rect.top + MIDDLE_Y });
             return;
@@ -354,14 +336,12 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
           if (state !== 'read' && state !== 'fold_corner') return;
 
           const rect = pageFlip.getBoundsRect();
-          const isPortrait = pageFlip.getOrientation() === 'portrait';
-          const leftEdgeRelX = isPortrait ? rect.pageWidth : 0;
           const relX = globalPos.x - rect.left;
           const relY = globalPos.y - rect.top;
           const edgeBand = 48;
 
           const inBookY = relY >= 0 && relY <= rect.height;
-          const onLeftEdge = inBookY && relX >= leftEdgeRelX && relX <= leftEdgeRelX + edgeBand;
+          const onLeftEdge = inBookY && relX >= 0 && relX <= edgeBand;
           const onRightEdge = inBookY && relX >= rect.width - edgeBand && relX <= rect.width;
 
           if (onLeftEdge || onRightEdge) {
@@ -380,7 +360,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
             if (state === 'fold_corner' && flipCtrl.calc && activeHoverKey !== hoverKey) {
               pageFlip.getRender().finishAnimation();
               origShowCorner({
-                x: rect.left + leftEdgeRelX + (rect.width - leftEdgeRelX) / 2,
+                x: rect.left + rect.width / 2,
                 y: rect.top + rect.height / 2,
               });
               activeHoverKey = null;
@@ -388,7 +368,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
             }
 
             activeHoverKey = hoverKey;
-            const edgeX = onLeftEdge ? rect.left + leftEdgeRelX + 20 : rect.left + rect.width - 20;
+            const edgeX = onLeftEdge ? rect.left + 20 : rect.left + rect.width - 20;
 
             if (zone === 'middle') {
               activeTurnZone = 'middle';
@@ -476,9 +456,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       <>
         <div
           ref={hostRef}
-          className={`w-full mx-auto flex items-center justify-center ${
-            singlePage ? 'max-w-[460px]' : 'max-w-[1040px]'
-          }`}
+          className="w-full max-w-[1040px] mx-auto flex items-center justify-center"
         />
         {portalNodes.map(({ page: initialNodePage, node }) => {
           const latest = latestPagesMap.get(initialNodePage.id);
@@ -491,7 +469,6 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
               totalPages={pages.length}
               bookTitle={bookTitle}
               hasCover={hasCover}
-              singlePage={singlePage}
               isCoverEditable={isCoverEditable}
               onUpdateCoverLogo={onUpdateCoverLogo}
             />,

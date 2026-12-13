@@ -10,7 +10,6 @@ interface BookPageViewProps {
   totalPages?: number;
   bookTitle?: string;
   hasCover?: boolean;
-  singlePage?: boolean;
   isCoverEditable?: boolean;
   onUpdateCoverLogo?: (
     pageId: string,
@@ -22,7 +21,6 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
   page,
   pageIndex,
   hasCover = false,
-  singlePage = false,
   isCoverEditable = false,
   onUpdateCoverLogo,
 }) => {
@@ -50,8 +48,7 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
   // When showCover is false, even indices (0, 2, 4...) sit LEFT, odd indices sit RIGHT.
   const isCover = page.layout === 'cover';
   const isLeftPage = hasCover ? pageIndex % 2 === 1 : pageIndex % 2 === 0;
-  const sideClass =
-    isCover || singlePage ? '' : isLeftPage ? 'book-page-left' : 'book-page-right';
+  const sideClass = isCover ? '' : isLeftPage ? 'book-page-left' : 'book-page-right';
 
   const resolvedImageUrl = resolveMediaUrl(page.imageUrl);
   const resolvedLogoUrl = resolveMediaUrl(page.logoUrl);
@@ -112,7 +109,7 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
       } ${sideClass}`}
     >
       {/* Realistic spine crease shadow on inner spread pages */}
-      {!isCover && !singlePage && (
+      {!isCover && (
         <div
           aria-hidden="true"
           className="spine-crease-shadow pointer-events-none absolute inset-0 z-20"
