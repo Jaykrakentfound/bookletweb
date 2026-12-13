@@ -94,7 +94,7 @@ function buildEmblemSvg(emblem, cx, cy, r, ring, accent) {
 }
 
 export function renderLogoSvg(params) {
-  const title = (params.title || 'Folio & Spine').trim().slice(0, 32) || 'Folio & Spine';
+  const title = (params.title || 'bookletweb').trim().slice(0, 32) || 'bookletweb';
   const subtitle = (params.subtitle || '').trim().slice(0, 36);
   const emblem = ['crest', 'compass', 'wave', 'monogram'].includes(params.emblem)
     ? params.emblem
@@ -142,7 +142,7 @@ export function renderLogoSvg(params) {
 export default async (req) => {
   const url = new URL(req.url);
   const svg = renderLogoSvg({
-    title: url.searchParams.get('t') || 'Folio & Spine',
+    title: url.searchParams.get('t') || 'bookletweb',
     subtitle: url.searchParams.get('s') || '',
     emblem: url.searchParams.get('e') || 'crest',
     theme: url.searchParams.get('c') || 'ivory-gold',

@@ -208,7 +208,7 @@ export async function generateLogoPngFile(options: LogoGeneratorOptions): Promis
   ctx.stroke();
   ctx.restore();
 
-  const cleanTitle = (options.title || 'Folio & Spine').trim().slice(0, 32) || 'Folio & Spine';
+  const cleanTitle = (options.title || 'bookletweb').trim().slice(0, 32) || 'bookletweb';
   const cleanSubtitle = (options.subtitle || '').trim().slice(0, 36);
 
   if (options.emblem === 'monogram') {
@@ -382,7 +382,7 @@ export async function normalizeLogoFileForUpload(file: File): Promise<File> {
 
 export function buildGeneratedLogoUrl(options: LogoGeneratorOptions): string {
   const params = new URLSearchParams();
-  params.set('t', (options.title || 'Folio & Spine').trim().slice(0, 32) || 'Folio & Spine');
+  params.set('t', (options.title || 'bookletweb').trim().slice(0, 32) || 'bookletweb');
   if (options.subtitle?.trim()) {
     params.set('s', options.subtitle.trim().slice(0, 36));
   }
@@ -416,7 +416,7 @@ export function renderFallbackLogoDataUrl(url?: string): string | null {
     return null;
   }
 
-  const title = (parsed.searchParams.get('t') || 'Folio & Spine').trim().slice(0, 32) || 'Folio & Spine';
+  const title = (parsed.searchParams.get('t') || 'bookletweb').trim().slice(0, 32) || 'bookletweb';
   const subtitle = (parsed.searchParams.get('s') || '').trim().slice(0, 36);
   const emblemParam = parsed.searchParams.get('e') || 'crest';
   const emblem: LogoEmblem =

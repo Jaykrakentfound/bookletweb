@@ -94,7 +94,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [isGeneratingLogo, setIsGeneratingLogo] = useState(false);
-  const [logoGenTitle, setLogoGenTitle] = useState(bookletTitle || 'Folio & Spine');
+  const [logoGenTitle, setLogoGenTitle] = useState(bookletTitle || 'bookletweb');
   const [logoGenSubtitle, setLogoGenSubtitle] = useState('FIELD EDITION');
   const [logoGenEmblem, setLogoGenEmblem] = useState<LogoEmblem>('crest');
   const [logoGenTheme, setLogoGenTheme] = useState<LogoTheme>('ivory-gold');
@@ -265,7 +265,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     setStatusMessage(null);
 
     const options = {
-      title: logoGenTitle || bookletTitle || 'Folio & Spine',
+      title: logoGenTitle || bookletTitle || 'bookletweb',
       subtitle: logoGenSubtitle,
       emblem: logoGenEmblem,
       theme: logoGenTheme,
