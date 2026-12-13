@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, type User } from 'firebase/auth';
 import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { BookPageView } from './components/BookPageView';
 import { CustomizeShareDrawer } from './components/CustomizeShareDrawer';
@@ -55,6 +55,7 @@ export default function App({
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [userBooklets, setUserBooklets] = useState<SharedBookletRecord[]>([]);
   const [isLoadingBooklets, setIsLoadingBooklets] = useState(false);
   const [bookletsError, setBookletsError] = useState<string | null>(null);
@@ -66,11 +67,42 @@ export default function App({
   currentPageIndexRef.current = currentPageIndex;
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
+    let active = true;
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (nextUser) => {
+        if (!active) return;
+        setUser(nextUser);
+        setAuthReady(true);
+        if (nextUser) {
+          setAuthError(null);
+        }
+      },
+      (err) => {
+        if (!active) return;
+        setAuthError(formatServiceError(err, 'Unable to verify sign-in status.'));
+        setAuthReady(true);
+      }
+    );
+
+    getRedirectResult(auth)
+      .then((result) => {
+        if (active && result?.user) {
+          setUser(result.user);
+          setAuthReady(true);
+          setAuthError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setAuthError(formatServiceError(err, 'Google Sign-In redirect failed.'));
+        }
+      });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // Fetch the signed-in user's saved booklets (studio view only)
@@ -473,6 +505,7 @@ export default function App({
         userBooklets={userBooklets}
         isLoadingBooklets={isLoadingBooklets}
         bookletsError={bookletsError}
+        authError={authError}
         onClose={() => setIsDrawerOpen(false)}
         onSelectPage={setSelectedEditIndex}
         onJumpToPageInBook={(idx) => flipBookRef.current?.flipToPage(idx)}
@@ -483,6 +516,11 @@ export default function App({
         onOpenBooklet={handleOpenBooklet}
         onDeleteBooklet={handleDeleteBooklet}
         onBookletSaved={handleBookletSaved}
+        onUserSignedIn={(signedInUser) => {
+          setUser(signedInUser);
+          setAuthReady(true);
+          setAuthError(null);
+        }}
       />
     </main>
   );

@@ -19,7 +19,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { auth } from '../firebase';
 import {
   buildShareLink,
@@ -57,6 +63,7 @@ interface CustomizeShareDrawerProps {
   userBooklets: SharedBookletRecord[];
   isLoadingBooklets: boolean;
   bookletsError?: string | null;
+  authError?: string | null;
   onClose: () => void;
   onSelectPage: (index: number) => void;
   onJumpToPageInBook: (index: number) => void;
@@ -67,6 +74,7 @@ interface CustomizeShareDrawerProps {
   onOpenBooklet: (record: SharedBookletRecord) => void;
   onDeleteBooklet: (bookletId: string) => Promise<void>;
   onBookletSaved: (record: SharedBookletRecord) => void;
+  onUserSignedIn?: (signedInUser: User) => void;
 }
 
 export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
@@ -81,6 +89,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   userBooklets,
   isLoadingBooklets,
   bookletsError,
+  authError,
   onClose,
   onSelectPage,
   onJumpToPageInBook,
@@ -91,6 +100,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   onOpenBooklet,
   onDeleteBooklet,
   onBookletSaved,
+  onUserSignedIn,
 }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [isGeneratingLogo, setIsGeneratingLogo] = useState(false);
@@ -301,10 +311,27 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(auth, provider);
+      const credential = await signInWithPopup(auth, provider);
+      if (credential?.user) {
+        onUserSignedIn?.(credential.user);
+      }
     } catch (err) {
       setStatusError(formatServiceError(err, 'Google Sign-In could not complete. Please try again.'));
     } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setIsSigningIn(true);
+    setStatusError(null);
+    setStatusMessage(null);
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithRedirect(auth, provider);
+    } catch (err) {
+      setStatusError(formatServiceError(err, 'Redirect sign-in failed. Please try again.'));
       setIsSigningIn(false);
     }
   };
@@ -459,9 +486,9 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 subtle-scroll">
-          {(statusError || bookletsError) && (
+          {(statusError || bookletsError || authError) && (
             <div className="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
-              {statusError || bookletsError}
+              {statusError || bookletsError || authError}
             </div>
           )}
           {statusMessage && (
@@ -1310,9 +1337,9 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
               <p className="text-xs text-stone-500">Checking account status...</p>
             ) : !user ? (
               <div className="space-y-2">
-                {statusError && (
+                {(statusError || authError) && (
                   <div className="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
-                    {statusError}
+                    {statusError || authError}
                   </div>
                 )}
                 <button
@@ -1324,6 +1351,25 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google to Save & Share'}</span>
                 </button>
+                {typeof window !== 'undefined' && window.self === window.top ? (
+                  <button
+                    type="button"
+                    onClick={handleSignInRedirect}
+                    disabled={isSigningIn}
+                    className="w-full py-1.5 text-[11px] font-medium text-stone-600 hover:text-stone-900 underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                  >
+                    Popup blocked? Use Redirect Sign-In instead
+                  </button>
+                ) : typeof window !== 'undefined' ? (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center py-1 text-[11px] font-medium text-stone-600 hover:text-stone-900 underline underline-offset-2"
+                  >
+                    Embedded preview blocking login? Open in a new tab
+                  </a>
+                ) : null}
               </div>
             ) : (
               <div className="space-y-2">

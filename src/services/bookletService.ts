@@ -243,8 +243,18 @@ export async function saveSharedBooklet(params: {
 }
 
 export function formatServiceError(err: unknown, fallback: string): string {
-  if (!(err instanceof Error) || !err.message) return fallback;
-  const msg = err.message.trim();
+  const errCode =
+    typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const errMsg =
+    err instanceof Error && err.message
+      ? err.message.trim()
+      : typeof err === 'string'
+        ? err.trim()
+        : '';
+  const msg = `${errCode} ${errMsg}`.trim();
+  if (!msg) return fallback;
   if (
     msg.includes('storage/unknown') ||
     msg.includes('storage/bucket-not-found') ||
@@ -267,10 +277,16 @@ export function formatServiceError(err: unknown, fallback: string): string {
     return 'Google Sign-In is disabled in this Firebase project. Enable Google under Firebase Console -> Authentication -> Sign-in method.';
   }
   if (msg.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser or preview frame. Allow popups or open the site in a new tab and try again.';
+    return 'Sign-in popup was blocked by your browser or preview frame. Allow popups, open in a new tab, or use Redirect Sign-In.';
   }
   if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
-    return 'Google Sign-In window was closed before finishing. Please try again.';
+    return 'Google Sign-In window was closed before finishing. If your browser blocks popups or third-party cookies, try Redirect Sign-In below.';
+  }
+  if (msg.includes('auth/operation-not-supported-in-this-environment')) {
+    return 'Popup sign-in is not supported in this embedded frame. Open the app in a new tab and sign in there.';
+  }
+  if (msg.includes('auth/web-storage-unsupported')) {
+    return 'Browser storage/cookies are blocked in this window, which prevents Google Sign-In. Enable site cookies or open in a regular browser window.';
   }
   if (msg.includes('auth/network-request-failed')) {
     return 'Network error while contacting Google Sign-In. Check your connection and try again.';
@@ -278,9 +294,9 @@ export function formatServiceError(err: unknown, fallback: string): string {
   if (msg.includes('auth/invalid-api-key') || msg.includes('auth/app-not-authorized')) {
     return 'Firebase configuration error for Google Sign-In. Please check your Firebase project settings.';
   }
-  if (msg.startsWith('{')) {
+  if (errMsg.startsWith('{')) {
     try {
-      const parsed = JSON.parse(msg) as { error?: string };
+      const parsed = JSON.parse(errMsg) as { error?: string };
       if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
         if (parsed.error.includes('Missing or insufficient permissions')) {
           return 'Permission denied. Please make sure you are signed in with your Google account.';
@@ -291,7 +307,7 @@ export function formatServiceError(err: unknown, fallback: string): string {
       // Fall through to raw message
     }
   }
-  return msg;
+  return errMsg || errCode || fallback;
 }
 
 function toFullUrl(rawUrl: string): string {
