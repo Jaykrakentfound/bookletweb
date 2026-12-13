@@ -257,13 +257,26 @@ export function formatServiceError(err: unknown, fallback: string): string {
     return 'Upload endpoint is missing here (static drag-and-drop deploys do not run Netlify Functions) and Firebase Storage is not enabled. Deploy the repo via Git or Netlify CLI so /api/upload runs with Netlify Blobs, or paste a public URL.';
   }
   if (msg.includes('auth/unauthorized-domain')) {
-    return 'This site domain is not authorized for Google Sign-In yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+    const host =
+      typeof window !== 'undefined' && window.location.hostname
+        ? window.location.hostname
+        : 'this domain';
+    return `Domain "${host}" is not authorized for Google Sign-In in Firebase. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'Google Sign-In is disabled in this Firebase project. Enable Google under Firebase Console -> Authentication -> Sign-in method.';
   }
   if (msg.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    return 'Sign-in popup was blocked by your browser or preview frame. Allow popups or open the site in a new tab and try again.';
   }
-  if (msg.includes('auth/popup-closed-by-user')) {
-    return 'Google Sign-In was closed before finishing. Please try again.';
+  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+    return 'Google Sign-In window was closed before finishing. Please try again.';
+  }
+  if (msg.includes('auth/network-request-failed')) {
+    return 'Network error while contacting Google Sign-In. Check your connection and try again.';
+  }
+  if (msg.includes('auth/invalid-api-key') || msg.includes('auth/app-not-authorized')) {
+    return 'Firebase configuration error for Google Sign-In. Please check your Firebase project settings.';
   }
   if (msg.startsWith('{')) {
     try {

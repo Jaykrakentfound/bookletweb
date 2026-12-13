@@ -297,11 +297,13 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setStatusError(null);
+    setStatusMessage(null);
     try {
       const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err) {
-      setStatusError(formatServiceError(err, 'Sign-in was cancelled.'));
+      setStatusError(formatServiceError(err, 'Google Sign-In could not complete. Please try again.'));
     } finally {
       setIsSigningIn(false);
     }
@@ -1307,17 +1309,29 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
             {!authReady ? (
               <p className="text-xs text-stone-500">Checking account status...</p>
             ) : !user ? (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={isSigningIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google to Save & Share'}</span>
-              </button>
+              <div className="space-y-2">
+                {statusError && (
+                  <div className="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
+                    {statusError}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={isSigningIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google to Save & Share'}</span>
+                </button>
+              </div>
             ) : (
               <div className="space-y-2">
+                {statusError && (
+                  <div className="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
+                    {statusError}
+                  </div>
+                )}
                 <p className="text-[11px] text-stone-500 truncate">
                   Signed in as {user.displayName || user.email}
                 </p>
