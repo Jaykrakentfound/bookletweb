@@ -55,6 +55,17 @@ export default async (req) => {
   const store = getStore(STORE_NAME);
   const url = new URL(req.url);
 
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Range',
+      },
+    });
+  }
+
   if (req.method === 'GET' || req.method === 'HEAD') {
     const id = (url.searchParams.get('id') || '').trim();
     if (!/^[a-zA-Z0-9_.-]{4,128}$/.test(id)) {
@@ -74,12 +85,71 @@ export default async (req) => {
         EXT_TO_MIME[ext] ||
         'application/octet-stream';
 
-      return new Response(req.method === 'HEAD' ? null : result.data, {
+      const buffer = result.data;
+      const totalBytes = buffer.byteLength;
+      const baseHeaders = {
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
+        'X-Content-Type-Options': 'nosniff',
+      };
+
+      const rangeHeader = req.headers.get('range');
+      if (rangeHeader && rangeHeader.toLowerCase().startsWith('bytes=') && totalBytes > 0) {
+        const rangeSpec = rangeHeader.slice(6).split(',')[0].trim();
+        const dashIdx = rangeSpec.indexOf('-');
+        if (dashIdx === -1) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...baseHeaders, 'Content-Range': `bytes */${totalBytes}` },
+          });
+        }
+
+        const startStr = rangeSpec.slice(0, dashIdx).trim();
+        const endStr = rangeSpec.slice(dashIdx + 1).trim();
+
+        let start;
+        let end;
+        if (startStr === '') {
+          const suffixLen = Number.parseInt(endStr, 10);
+          if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...baseHeaders, 'Content-Range': `bytes */${totalBytes}` },
+            });
+          }
+          start = Math.max(0, totalBytes - suffixLen);
+          end = totalBytes - 1;
+        } else {
+          start = Number.parseInt(startStr, 10);
+          end = endStr ? Math.min(totalBytes - 1, Number.parseInt(endStr, 10)) : totalBytes - 1;
+        }
+
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalBytes) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...baseHeaders, 'Content-Range': `bytes */${totalBytes}` },
+          });
+        }
+
+        const chunk = buffer.slice(start, end + 1);
+        return new Response(req.method === 'HEAD' ? null : chunk, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            'Content-Length': String(chunk.byteLength),
+            'Content-Range': `bytes ${start}-${end}/${totalBytes}`,
+          },
+        });
+      }
+
+      return new Response(req.method === 'HEAD' ? null : buffer, {
         status: 200,
         headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=31536000, immutable',
-          'X-Content-Type-Options': 'nosniff',
+          ...baseHeaders,
+          'Content-Length': String(totalBytes),
         },
       });
     } catch (err) {

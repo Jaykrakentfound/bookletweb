@@ -25,6 +25,7 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
   onUpdateCoverLogo,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [logoFallbackSrc, setLogoFallbackSrc] = useState<string | null>(null);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
@@ -33,6 +34,10 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
   useEffect(() => {
     setImgError(false);
   }, [page.imageUrl]);
+
+  useEffect(() => {
+    setVideoError(false);
+  }, [page.videoUrl]);
 
   useEffect(() => {
     setLogoError(false);
@@ -181,8 +186,9 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
           {...interactiveZoneHandlers}
           className="relative z-10 w-full aspect-[4/3] rounded-sm overflow-hidden bg-stone-950 shadow-sm cursor-auto"
         >
-          {videoSourceType === 'mp4' && resolvedVideoUrl ? (
+          {videoSourceType === 'mp4' && resolvedVideoUrl && !videoError ? (
             <video
+              key={resolvedVideoUrl}
               {...interactiveZoneHandlers}
               data-book-video="true"
               data-page-index={pageIndex}
@@ -190,8 +196,19 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
               controls
               playsInline
               preload="metadata"
+              onError={() => setVideoError(true)}
               className="w-full h-full object-cover bg-stone-950"
             />
+          ) : videoSourceType === 'mp4' && videoError ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-4 text-center text-stone-300 bg-stone-900">
+              <Film className="w-6 h-6 text-stone-400" strokeWidth={1.5} />
+              <span className="text-xs font-medium">Video could not load</span>
+              {resolvedVideoUrl?.includes('ais-dev-') && (
+                <span className="text-[10px] text-stone-400 leading-snug max-w-[220px]">
+                  This video was uploaded from the private AI Studio preview. Re-upload it on Netlify or paste a public URL.
+                </span>
+              )}
+            </div>
           ) : videoSourceType === 'youtube' && youtubeEmbed ? (
             <iframe
               {...interactiveZoneHandlers}

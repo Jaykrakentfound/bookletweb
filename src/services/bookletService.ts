@@ -342,6 +342,12 @@ export async function uploadMediaFile(
   const text = await response.text();
   const trimmed = text.trim();
 
+  if (response.status === 413) {
+    throw new Error(
+      'File is too large for Netlify upload (max 5.5 MB). Use a smaller clip or paste a YouTube / public MP4 URL.'
+    );
+  }
+
   if (
     response.status === 404 ||
     response.status === 405 ||
