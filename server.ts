@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { renderLogoSvg } from './netlify/functions/logo.mjs';
+import { fetchBookletShareMeta, injectShareMetaIntoHtml } from './netlify/functions/share.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -159,9 +160,44 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    app.get('/', async (req, res, next) => {
+      const bookId = typeof req.query.book === 'string' ? req.query.book.trim() : '';
+      if (!bookId) {
+        next();
+        return;
+      }
+      try {
+        const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+        const host = (req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`).split(',')[0].trim();
+        const origin = `${proto}://${host}`;
+        const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
+        const transformedHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const meta = await fetchBookletShareMeta(bookId, origin);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(injectShareMetaIntoHtml(transformedHtml, meta));
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.get('/', async (req, res, next) => {
+      const bookId = typeof req.query.book === 'string' ? req.query.book.trim() : '';
+      if (!bookId) {
+        next();
+        return;
+      }
+      try {
+        const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+        const host = (req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`).split(',')[0].trim();
+        const origin = `${proto}://${host}`;
+        const rawHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+        const meta = await fetchBookletShareMeta(bookId, origin);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(injectShareMetaIntoHtml(rawHtml, meta));
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

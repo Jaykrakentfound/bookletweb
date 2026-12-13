@@ -179,6 +179,15 @@ export default function App({
     };
   }, [urlBookId]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isReaderOnly && bookletTitle.trim()) {
+      document.title = `${bookletTitle.trim()} — bookletweb`;
+    } else {
+      document.title = 'bookletweb — Interactive 3D Booklet Reader & Studio';
+    }
+  }, [isReaderOnly, bookletTitle]);
+
   const scrollToPdfPage = (targetIdx: number, behavior: ScrollBehavior = 'smooth') => {
     const clamped = Math.max(0, Math.min(targetIdx, pages.length - 1));
     const el = pdfPageRefs.current[clamped];

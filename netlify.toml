@@ -3,6 +3,9 @@
   publish = "dist"
   functions = "netlify/functions"
 
+[functions]
+  included_files = ["dist/index.html"]
+
 [build.environment]
   NODE_VERSION = "22"
   VITE_BASE_PATH = "/"
@@ -16,6 +19,19 @@
 [[redirects]]
   from = "/api/upload"
   to = "/.netlify/functions/upload"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/share"
+  to = "/.netlify/functions/share"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/"
+  query = { book = ":book" }
+  to = "/.netlify/functions/share?book=:book"
   status = 200
   force = true
 

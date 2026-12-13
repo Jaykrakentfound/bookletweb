@@ -1,3 +1,5 @@
 /api/logo /.netlify/functions/logo 200
 /api/upload /.netlify/functions/upload 200
+/api/share /.netlify/functions/share 200
+/ book=:book /.netlify/functions/share?book=:book 200!
 /* /index.html 200
