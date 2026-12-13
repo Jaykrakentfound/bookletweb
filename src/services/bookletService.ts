@@ -310,6 +310,81 @@ export function formatServiceError(err: unknown, fallback: string): string {
   return errMsg || errCode || fallback;
 }
 
+async function probeEndpointReachable(
+  url: string,
+  mode: RequestMode = 'no-cors',
+  timeoutMs = 3500
+): Promise<boolean> {
+  if (typeof fetch !== 'function') return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      mode,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return mode === 'no-cors' ? true : res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function diagnoseAuthNetworkError(err?: unknown): Promise<string> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'Your device appears to be offline. Reconnect to the internet and try again.';
+  }
+
+  const customDataMsg =
+    typeof err === 'object' &&
+    err !== null &&
+    'customData' in err &&
+    typeof (err as { customData?: { message?: unknown } }).customData?.message === 'string'
+      ? String((err as { customData: { message: string } }).customData.message)
+      : '';
+
+  const apiKey = auth.app.options.apiKey;
+  const authDomain = auth.app.options.authDomain || 'peta-conquest-nlzxc.firebaseapp.com';
+  const targets: Array<{ label: string; url: string; mode: RequestMode }> = [
+    { label: 'apis.google.com', url: 'https://apis.google.com/js/api.js', mode: 'no-cors' },
+    {
+      label: authDomain,
+      url: `https://${authDomain}/__/auth/iframe`,
+      mode: 'no-cors',
+    },
+    apiKey
+      ? {
+          label: 'identitytoolkit.googleapis.com',
+          url: `https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(apiKey)}`,
+          mode: 'cors',
+        }
+      : {
+          label: 'identitytoolkit.googleapis.com',
+          url: 'https://identitytoolkit.googleapis.com/',
+          mode: 'no-cors',
+        },
+  ];
+
+  const results = await Promise.all(
+    targets.map(async (t) => ({ label: t.label, ok: await probeEndpointReachable(t.url, t.mode) }))
+  );
+  const blocked = results.filter((r) => !r.ok).map((r) => r.label);
+
+  if (blocked.length > 0) {
+    return `Your browser or network blocked ${blocked.join(', ')}. Turn off ad blockers, Brave Shields, VPN/DNS filters, or switch networks and try again.`;
+  }
+
+  const isFramed = typeof window !== 'undefined' && window.self !== window.top;
+  if (isFramed) {
+    return 'Google Sign-In could not connect from inside this embedded preview. Open the site in a full browser tab and try again.';
+  }
+
+  const hint = customDataMsg ? ` (${customDataMsg})` : '';
+  return `Google Sign-In could not complete the connection${hint}. Refresh the page, allow popups and cookies for this site, and disable any ad or tracking blocker before trying again.`;
+}
+
 function toFullUrl(rawUrl: string): string {
   if (typeof window === 'undefined') return rawUrl;
   try {

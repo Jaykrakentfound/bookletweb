@@ -29,6 +29,7 @@ import {
 import { auth } from '../firebase';
 import {
   buildShareLink,
+  diagnoseAuthNetworkError,
   formatServiceError,
   saveSharedBooklet,
   type SharedBookletRecord,
@@ -304,6 +305,23 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     }
   };
 
+  const resetStaleAuthResolverCache = () => {
+    try {
+      const resolver = (
+        auth as unknown as {
+          _popupRedirectResolver?: { originValidationPromises?: Record<string, unknown> };
+        }
+      )._popupRedirectResolver;
+      if (resolver?.originValidationPromises) {
+        for (const key of Object.keys(resolver.originValidationPromises)) {
+          delete resolver.originValidationPromises[key];
+        }
+      }
+    } catch {
+      // Ignore SDK internal changes
+    }
+  };
+
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setStatusError(null);
@@ -316,7 +334,22 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
         onUserSignedIn?.(credential.user);
       }
     } catch (err) {
-      setStatusError(formatServiceError(err, 'Google Sign-In could not complete. Please try again.'));
+      resetStaleAuthResolverCache();
+      const formatted = formatServiceError(
+        err,
+        'Google Sign-In could not complete. Please try again.'
+      );
+      const rawCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (`${rawCode} ${rawMsg}`.includes('network-request-failed')) {
+        const detail = await diagnoseAuthNetworkError(err);
+        setStatusError(detail);
+      } else {
+        setStatusError(formatted);
+      }
     } finally {
       setIsSigningIn(false);
     }
@@ -331,7 +364,19 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithRedirect(auth, provider);
     } catch (err) {
-      setStatusError(formatServiceError(err, 'Redirect sign-in failed. Please try again.'));
+      resetStaleAuthResolverCache();
+      const formatted = formatServiceError(err, 'Redirect sign-in failed. Please try again.');
+      const rawCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (`${rawCode} ${rawMsg}`.includes('network-request-failed')) {
+        const detail = await diagnoseAuthNetworkError(err);
+        setStatusError(detail);
+      } else {
+        setStatusError(formatted);
+      }
       setIsSigningIn(false);
     }
   };
