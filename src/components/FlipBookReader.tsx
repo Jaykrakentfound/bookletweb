@@ -158,7 +158,7 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
 
       host.innerHTML = '';
       const mountTarget = document.createElement('div');
-      mountTarget.className = 'w-full flex items-center justify-center';
+      mountTarget.className = 'w-full flex items-center justify-center will-change-transform';
       host.appendChild(mountTarget);
 
       const nodesWithPages = pages.map((page) => {
@@ -199,6 +199,40 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       pageFlipRef.current = pageFlip;
       pageFlip.loadFromHTML(nodesWithPages.map((item) => item.node));
 
+      const syncCoverCenterOffset = (pageIndexOverride?: number, animate = false) => {
+        mountTarget.style.transition = animate
+          ? 'transform 780ms cubic-bezier(0.22, 1, 0.36, 1)'
+          : 'none';
+        if (!hasCover) {
+          mountTarget.style.transform = 'translateX(0px)';
+          return;
+        }
+        const orientation = pageFlip.getOrientation();
+        if (orientation !== 'landscape') {
+          mountTarget.style.transform = 'translateX(0px)';
+          return;
+        }
+        const rect = pageFlip.getBoundsRect();
+        const pageWidth = rect?.pageWidth || 0;
+        if (!pageWidth) {
+          mountTarget.style.transform = 'translateX(0px)';
+          return;
+        }
+        const idx =
+          typeof pageIndexOverride === 'number'
+            ? pageIndexOverride
+            : pageFlip.getCurrentPageIndex();
+        const isFrontCover = idx <= 0;
+        const isSoloBackCover = pages.length % 2 === 0 && idx >= pages.length - 1;
+        if (isFrontCover) {
+          mountTarget.style.transform = `translateX(${-Math.round(pageWidth / 2)}px)`;
+        } else if (isSoloBackCover) {
+          mountTarget.style.transform = `translateX(${Math.round(pageWidth / 2)}px)`;
+        } else {
+          mountTarget.style.transform = 'translateX(0px)';
+        }
+      };
+
       // Support natural middle-edge page turns (alongside top/bottom corner turns)
       // and keep hover lifts fixed and subtle so corners never chase the mouse.
       const flipCtrl = pageFlip.getFlipController() as InternalFlipController | null;
@@ -212,6 +246,22 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
         const origFlip = flipCtrl.flip.bind(flipCtrl);
         const origStopMove = flipCtrl.stopMove.bind(flipCtrl);
         const origShowCorner = flipCtrl.showCorner.bind(flipCtrl);
+        const origAnimateFlippingTo = flipCtrl.animateFlippingTo.bind(flipCtrl);
+
+        flipCtrl.animateFlippingTo = (start, dest, isTurned, needReset) => {
+          if (isTurned && hasCover) {
+            const dir = flipCtrl.calc?.getDirection?.();
+            const cur = pageFlip.getCurrentPageIndex();
+            let predictedIdx = cur;
+            if (dir === 0) {
+              predictedIdx = cur === 0 ? 1 : cur + 2;
+            } else if (dir === 1) {
+              predictedIdx = cur <= 2 ? 0 : cur - 2;
+            }
+            syncCoverCenterOffset(predictedIdx, true);
+          }
+          origAnimateFlippingTo(start, dest, isTurned, needReset);
+        };
 
         const isMiddleRelY = (relY: number, height: number) =>
           relY >= height * 0.25 && relY <= height * 0.75;
@@ -350,20 +400,40 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
         };
       }
 
+      pageFlip.on('init', () => {
+        syncCoverCenterOffset(safeStartPage, false);
+      });
+
+      pageFlip.on('update', () => {
+        syncCoverCenterOffset(undefined, false);
+      });
+
+      pageFlip.on('changeOrientation', () => {
+        syncCoverCenterOffset(undefined, false);
+      });
+
       pageFlip.on('flip', (event) => {
         const nextIndex = typeof event.data === 'number' ? event.data : pageFlip.getCurrentPageIndex();
         currentPageRef.current = nextIndex;
         onPageChangeRef.current(nextIndex);
         pauseHiddenVideos(nextIndex);
+        syncCoverCenterOffset(nextIndex, true);
 
         if (!isMutedRef.current) {
           playPageTurnSound(false);
         }
       });
 
+      syncCoverCenterOffset(safeStartPage, false);
       onPageChangeRef.current(safeStartPage);
 
+      const handleResize = () => {
+        syncCoverCenterOffset(undefined, false);
+      };
+      window.addEventListener('resize', handleResize);
+
       return () => {
+        window.removeEventListener('resize', handleResize);
         pageFlipRef.current = null;
         try {
           pageFlip.destroy();
