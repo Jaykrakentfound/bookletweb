@@ -6,6 +6,51 @@ const FIREBASE_PROJECT_ID = 'peta-conquest-nlzxc';
 const FIRESTORE_DATABASE_ID = 'ai-studio-foliospine-5d4cafdf-0d2d-4350-919a-dd5dd0267ffb';
 const BOOKLET_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
 
+const BUILTIN_PREVIEW_MAP = [
+  {
+    match: 'cover_deep_ocean',
+    path: '/previews/cover_deep_ocean.jpg',
+    type: 'image/jpeg',
+    width: 747,
+    height: 1000,
+  },
+  {
+    match: 'cover_logo_crest',
+    path: '/previews/cover_logo_crest.jpg',
+    type: 'image/jpeg',
+    width: 800,
+    height: 800,
+  },
+  {
+    match: 'intro_tidepool_explorer',
+    path: '/previews/intro_tidepool_explorer.jpg',
+    type: 'image/jpeg',
+    width: 800,
+    height: 597,
+  },
+  {
+    match: 'spread_midnight_jelly',
+    path: '/previews/spread_midnight_jelly.jpg',
+    type: 'image/jpeg',
+    width: 800,
+    height: 597,
+  },
+  {
+    match: 'quiz_coral_sanctuary',
+    path: '/previews/quiz_coral_sanctuary.jpg',
+    type: 'image/jpeg',
+    width: 800,
+    height: 597,
+  },
+  {
+    match: 'back_cover_compass',
+    path: '/previews/back_cover_compass.jpg',
+    type: 'image/jpeg',
+    width: 747,
+    height: 1000,
+  },
+];
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -37,7 +82,31 @@ function isSvgOrLogoEndpoint(urlObj) {
   return pathname.endsWith('.svg') || pathname.endsWith('/api/logo');
 }
 
-function resolveRasterImageUrl(rawUrl, origin) {
+function inferImageMime(urlStr) {
+  const lower = urlStr.toLowerCase();
+  if (lower.includes('.png')) return 'image/png';
+  if (lower.includes('.webp')) return 'image/webp';
+  if (lower.includes('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
+function mapBuiltinPreview(pathname, origin) {
+  const lowerPath = (pathname || '').toLowerCase();
+  for (const entry of BUILTIN_PREVIEW_MAP) {
+    if (lowerPath.includes(entry.match)) {
+      return {
+        url: `${origin}${entry.path}`,
+        type: entry.type,
+        width: entry.width,
+        height: entry.height,
+        trusted: true,
+      };
+    }
+  }
+  return null;
+}
+
+function resolveRasterCandidate(rawUrl, origin) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
@@ -59,7 +128,31 @@ function resolveRasterImageUrl(rawUrl, origin) {
     if (isSvgOrLogoEndpoint(resolved)) {
       return null;
     }
-    return resolved.toString();
+
+    const builtin = mapBuiltinPreview(resolved.pathname, origin);
+    if (builtin) {
+      return builtin;
+    }
+
+    // Rewrite stale relative/cross-origin /api/upload paths onto the active public origin
+    if (resolved.pathname === '/api/upload' && resolved.searchParams.get('id')) {
+      const publicUpload = new URL(`/api/upload?id=${encodeURIComponent(resolved.searchParams.get('id'))}`, origin);
+      return {
+        url: publicUpload.toString(),
+        type: inferImageMime(publicUpload.toString()),
+        width: null,
+        height: null,
+        trusted: false,
+      };
+    }
+
+    return {
+      url: resolved.toString(),
+      type: inferImageMime(resolved.toString()),
+      width: null,
+      height: null,
+      trusted: false,
+    };
   } catch {
     return null;
   }
@@ -88,32 +181,106 @@ function parseFirestorePages(fields) {
     .filter(Boolean);
 }
 
-function pickPagePreviewImage(page, origin) {
-  if (!page) return null;
-  const directImage = resolveRasterImageUrl(page.imageUrl, origin);
-  if (directImage) return directImage;
+function collectPageCandidates(page, origin) {
+  const list = [];
+  if (!page) return list;
 
-  const directLogo = resolveRasterImageUrl(page.logoUrl, origin);
-  if (directLogo) return directLogo;
+  const img = resolveRasterCandidate(page.imageUrl, origin);
+  if (img) list.push(img);
+
+  const logo = resolveRasterCandidate(page.logoUrl, origin);
+  if (logo) list.push(logo);
 
   const ytId = parseYouTubeId(page.videoUrl);
   if (ytId) {
-    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    list.push({
+      url: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+      type: 'image/jpeg',
+      width: 480,
+      height: 360,
+      trusted: true,
+    });
   }
-  return null;
+  return list;
+}
+
+async function verifyImageCandidate(candidate) {
+  if (candidate.trusted) {
+    return candidate;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1600);
+  try {
+    const res = await fetch(candidate.url, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (res.status === 405) {
+      return candidate;
+    }
+    if (!res.ok) {
+      return null;
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+    if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
+      return null;
+    }
+    return {
+      ...candidate,
+      type: contentType || candidate.type,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function resolveCoverImageForPages(pages, origin) {
   if (Array.isArray(pages) && pages.length > 0) {
-    const firstCover = pickPagePreviewImage(pages[0], origin);
-    if (firstCover) return firstCover;
-
-    for (let i = 1; i < pages.length; i += 1) {
-      const nextImg = pickPagePreviewImage(pages[i], origin);
-      if (nextImg) return nextImg;
+    for (let i = 0; i < pages.length; i += 1) {
+      const candidates = collectPageCandidates(pages[i], origin);
+      if (candidates.length > 0) {
+        return candidates[0].url;
+      }
     }
   }
   return `${origin}/cover-preview.jpg`;
+}
+
+async function resolveVerifiedCoverImage(pages, origin) {
+  const fallback = {
+    url: `${origin}/cover-preview.jpg`,
+    type: 'image/jpeg',
+    width: 747,
+    height: 1000,
+  };
+
+  if (!Array.isArray(pages) || pages.length === 0) {
+    return fallback;
+  }
+
+  const candidates = [];
+  const seen = new Set();
+  for (let i = 0; i < pages.length; i += 1) {
+    for (const c of collectPageCandidates(pages[i], origin)) {
+      if (!seen.has(c.url)) {
+        seen.add(c.url);
+        candidates.push(c);
+      }
+    }
+  }
+
+  for (const candidate of candidates.slice(0, 4)) {
+    const verified = await verifyImageCandidate(candidate);
+    if (verified) {
+      return verified;
+    }
+  }
+
+  return fallback;
 }
 
 export async function fetchBookletShareMeta(bookId, origin) {
@@ -124,6 +291,9 @@ export async function fetchBookletShareMeta(bookId, origin) {
     description:
       'Interactive 3D page-flip booklet reader and studio featuring corner-peel physics, embedded MP4 and YouTube videos, tactile paper grain, and live page editing.',
     imageUrl: `${safeOrigin}/cover-preview.jpg`,
+    imageType: 'image/jpeg',
+    imageWidth: 747,
+    imageHeight: 1000,
     imageAlt: 'bookletweb cover preview',
     shareUrl: `${safeOrigin}/`,
   };
@@ -138,7 +308,7 @@ export async function fetchBookletShareMeta(bookId, origin) {
   )}/documents/booklets/${encodeURIComponent(cleanId)}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 3200);
 
   try {
     const res = await fetch(endpoint, {
@@ -157,13 +327,16 @@ export async function fetchBookletShareMeta(bookId, origin) {
 
     const rawTitle = (readFirestoreString(fields.title) || 'Shared Booklet').trim().slice(0, 120);
     const pages = parseFirestorePages(fields);
-    const coverImage = resolveCoverImageForPages(pages, safeOrigin);
+    const cover = await resolveVerifiedCoverImage(pages, safeOrigin);
     const pageCountText = pages.length > 0 ? `${pages.length}-page interactive booklet` : 'Interactive booklet';
 
     return {
       title: `${rawTitle} — bookletweb`,
       description: `Open "${rawTitle}" (${pageCountText}) on bookletweb.`,
-      imageUrl: coverImage,
+      imageUrl: cover.url,
+      imageType: cover.type || 'image/jpeg',
+      imageWidth: cover.width ?? null,
+      imageHeight: cover.height ?? null,
       imageAlt: `${rawTitle} cover`,
       shareUrl,
     };
@@ -181,10 +354,15 @@ function replaceOrInsertTag(html, regex, replacement) {
   return html.replace('</head>', `  ${replacement}\n  </head>`);
 }
 
+function removeTag(html, regex) {
+  return html.replace(regex, '');
+}
+
 export function injectShareMetaIntoHtml(html, meta) {
   const safeTitle = escapeHtml(meta.title);
   const safeDesc = escapeHtml(meta.description);
   const safeImage = escapeHtml(meta.imageUrl);
+  const safeImageType = escapeHtml(meta.imageType || 'image/jpeg');
   const safeImageAlt = escapeHtml(meta.imageAlt || meta.title);
   const safeUrl = escapeHtml(meta.shareUrl);
 
@@ -194,6 +372,11 @@ export function injectShareMetaIntoHtml(html, meta) {
     out,
     /<meta\s+name=["']description["'][\s\S]*?>/i,
     `<meta name="description" content="${safeDesc}" />`
+  );
+  out = replaceOrInsertTag(
+    out,
+    /<meta\s+property=["']og:url["'][\s\S]*?>/i,
+    `<meta property="og:url" content="${safeUrl}" />`
   );
   out = replaceOrInsertTag(
     out,
@@ -210,15 +393,39 @@ export function injectShareMetaIntoHtml(html, meta) {
     /<meta\s+property=["']og:image["'][\s\S]*?>/i,
     `<meta property="og:image" content="${safeImage}" />`
   );
+  if (meta.imageUrl.startsWith('https://')) {
+    out = replaceOrInsertTag(
+      out,
+      /<meta\s+property=["']og:image:secure_url["'][\s\S]*?>/i,
+      `<meta property="og:image:secure_url" content="${safeImage}" />`
+    );
+  } else {
+    out = removeTag(out, /\s*<meta\s+property=["']og:image:secure_url["'][\s\S]*?>/gi);
+  }
+  out = replaceOrInsertTag(
+    out,
+    /<meta\s+property=["']og:image:type["'][\s\S]*?>/i,
+    `<meta property="og:image:type" content="${safeImageType}" />`
+  );
+  if (typeof meta.imageWidth === 'number' && typeof meta.imageHeight === 'number') {
+    out = replaceOrInsertTag(
+      out,
+      /<meta\s+property=["']og:image:width["'][\s\S]*?>/i,
+      `<meta property="og:image:width" content="${meta.imageWidth}" />`
+    );
+    out = replaceOrInsertTag(
+      out,
+      /<meta\s+property=["']og:image:height["'][\s\S]*?>/i,
+      `<meta property="og:image:height" content="${meta.imageHeight}" />`
+    );
+  } else {
+    out = removeTag(out, /\s*<meta\s+property=["']og:image:width["'][\s\S]*?>/gi);
+    out = removeTag(out, /\s*<meta\s+property=["']og:image:height["'][\s\S]*?>/gi);
+  }
   out = replaceOrInsertTag(
     out,
     /<meta\s+property=["']og:image:alt["'][\s\S]*?>/i,
     `<meta property="og:image:alt" content="${safeImageAlt}" />`
-  );
-  out = replaceOrInsertTag(
-    out,
-    /<meta\s+property=["']og:url["'][\s\S]*?>/i,
-    `<meta property="og:url" content="${safeUrl}" />`
   );
   out = replaceOrInsertTag(
     out,
