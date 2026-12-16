@@ -15,5 +15,5 @@ export const DIRTY_DOZEN_CASES = [
   { name: 'Forged client timestamp != request.time', expected: 'PERMISSION_DENIED' },
   { name: 'Cross-user update or delete', expected: 'PERMISSION_DENIED' },
   { name: 'Unscoped list query scraping', expected: 'PERMISSION_DENIED' },
-  { name: 'Invalid page layout enum value', expected: 'PERMISSION_DENIED' },
+  { name: 'Invalid layout, hex color, fontSizePx, customFontUrl, or oversized textBody', expected: 'PERMISSION_DENIED' },
 ] as const;

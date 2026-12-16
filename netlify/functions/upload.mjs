@@ -12,6 +12,17 @@ const MIME_TO_EXT = {
   'video/mp4': '.mp4',
   'video/webm': '.webm',
   'video/quicktime': '.mov',
+  'font/ttf': '.ttf',
+  'font/otf': '.otf',
+  'font/woff': '.woff',
+  'font/woff2': '.woff2',
+  'application/font-woff': '.woff',
+  'application/font-woff2': '.woff2',
+  'application/x-font-woff': '.woff',
+  'application/x-font-ttf': '.ttf',
+  'application/x-font-truetype': '.ttf',
+  'application/x-font-opentype': '.otf',
+  'application/vnd.ms-opentype': '.otf',
 };
 
 const EXT_TO_MIME = {
@@ -24,7 +35,13 @@ const EXT_TO_MIME = {
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
   '.m4v': 'video/mp4',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
 };
+
+const FONT_EXTS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 function resolveExtensionAndMime(filename, mimeType) {
   const normalizedMime = String(mimeType || '').toLowerCase().split(';')[0].trim();
@@ -36,8 +53,17 @@ function resolveExtensionAndMime(filename, mimeType) {
     return null;
   }
 
-  const safeMime = normalizedMime && MIME_TO_EXT[normalizedMime] ? normalizedMime : EXT_TO_MIME[safeExt];
-  const kind = safeMime.startsWith('video/') ? 'video' : 'image';
+  const safeMime =
+    FONT_EXTS.has(safeExt)
+      ? EXT_TO_MIME[safeExt]
+      : normalizedMime && MIME_TO_EXT[normalizedMime]
+        ? normalizedMime
+        : EXT_TO_MIME[safeExt];
+  const kind = FONT_EXTS.has(safeExt)
+    ? 'font'
+    : safeMime.startsWith('video/')
+      ? 'video'
+      : 'image';
   return { ext: safeExt, contentType: safeMime, kind };
 }
 
@@ -183,7 +209,7 @@ export default async (req) => {
       const resolved = resolveExtensionAndMime(file.name, file.type);
       if (!resolved) {
         return jsonResponse(
-          { error: 'Unsupported file format. Upload JPG, PNG, WebP, GIF, MP4, WebM, or MOV files.' },
+          { error: 'Unsupported file format. Upload JPG, PNG, WebP, GIF, MP4, WebM, MOV, TTF, OTF, WOFF, or WOFF2 files.' },
           400
         );
       }

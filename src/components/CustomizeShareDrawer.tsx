@@ -1,5 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -16,6 +19,7 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -41,7 +45,16 @@ import {
   DEFAULT_VIDEO_URL,
   SAMPLE_IMAGE_PRESETS,
 } from '../data/sampleBooklet';
-import type { BookPage } from '../types/booklet';
+import type {
+  BookPage,
+  PageBgThemeType,
+  PageTextBlock,
+  TextAlignType,
+  TextFontType,
+  TextSizeType,
+  TextThemeType,
+} from '../types/booklet';
+import { formatFontDisplayName, loadCustomFont } from '../utils/customFont';
 import {
   buildGeneratedLogoUrl,
   generateLogoPngFile,
@@ -57,6 +70,7 @@ interface CustomizeShareDrawerProps {
   pages: BookPage[];
   bookletTitle: string;
   selectedPageIndex: number;
+  selectedTextBlockId?: string | null;
   sharedId: string | null;
   sharedOwnerId: string | null;
   authReady: boolean;
@@ -67,6 +81,7 @@ interface CustomizeShareDrawerProps {
   authError?: string | null;
   onClose: () => void;
   onSelectPage: (index: number) => void;
+  onSelectTextBlock?: (blockId: string | null) => void;
   onJumpToPageInBook: (index: number) => void;
   onUpdatePages: (nextPages: BookPage[]) => void;
   onUpdateTitle: (title: string) => void;
@@ -83,6 +98,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   pages,
   bookletTitle,
   selectedPageIndex,
+  selectedTextBlockId = null,
   sharedId,
   sharedOwnerId,
   authReady,
@@ -93,6 +109,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   authError,
   onClose,
   onSelectPage,
+  onSelectTextBlock,
   onJumpToPageInBook,
   onUpdatePages,
   onUpdateTitle,
@@ -119,8 +136,11 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
   const [copied, setCopied] = useState(false);
   const [copiedLogoUrl, setCopiedLogoUrl] = useState(false);
   const [isDraggingPad, setIsDraggingPad] = useState(false);
+  const [isDraggingTextPad, setIsDraggingTextPad] = useState(false);
   const shareInputRef = useRef<HTMLInputElement>(null);
   const logoPadRef = useRef<HTMLDivElement>(null);
+  const textPadRef = useRef<HTMLDivElement>(null);
+  const textBoxInputRef = useRef<HTMLTextAreaElement>(null);
 
   if (!isOpen) return null;
 
@@ -131,6 +151,84 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     const next = pages.map((p, idx) => (idx === safeIdx ? { ...p, ...patch } : p));
     onUpdatePages(next);
     setStatusError(null);
+  };
+
+  const pageTextBlocks = Array.isArray(currentPage.textBlocks) ? currentPage.textBlocks : [];
+  const activeTextBlock =
+    pageTextBlocks.find((b) => b.id === selectedTextBlockId) || pageTextBlocks[0] || null;
+
+  const handleAddTextBlock = () => {
+    if (pageTextBlocks.length >= 12) {
+      setStatusError('Up to 12 text boxes can be placed per page.');
+      return;
+    }
+    const isPlainLightCover = currentPage.layout === 'cover' && !currentPage.imageUrl;
+    const defaultTheme: TextThemeType =
+      currentPage.layout === 'text'
+        ? currentPage.pageBg === 'navy' || currentPage.pageBg === 'charcoal'
+          ? 'light'
+          : 'dark'
+        : isPlainLightCover
+          ? 'dark'
+          : currentPage.layout === 'video'
+            ? 'dark'
+            : 'light';
+    const offset = (pageTextBlocks.length % 4) * 8;
+    const hasCoverLogo = currentPage.layout === 'cover' && Boolean(currentPage.logoUrl);
+    const defaultY = hasCoverLogo
+      ? pageTextBlocks.length === 0
+        ? 80
+        : pageTextBlocks.length === 1
+          ? 18
+          : Math.min(88, 28 + offset)
+      : currentPage.layout === 'video'
+        ? Math.min(88, 12 + offset)
+        : Math.min(86, 50 + offset);
+    const newBlock: PageTextBlock = {
+      id: `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      text: safeIdx === 0 ? 'Cover title or text' : 'Your text here',
+      x: 50,
+      y: defaultY,
+      width: 76,
+      align: 'center',
+      font: 'serif',
+      size: safeIdx === 0 && pageTextBlocks.length === 0 ? 'lg' : 'md',
+      theme: defaultTheme,
+    };
+    updateCurrentPage({ textBlocks: [...pageTextBlocks, newBlock] });
+    onSelectTextBlock?.(newBlock.id);
+    setTimeout(() => {
+      textBoxInputRef.current?.focus();
+      textBoxInputRef.current?.select();
+    }, 0);
+  };
+
+  const updateActiveTextBlock = (patch: Partial<PageTextBlock>) => {
+    if (!activeTextBlock) return;
+    updateCurrentPage({
+      textBlocks: pageTextBlocks.map((b) =>
+        b.id === activeTextBlock.id ? { ...b, ...patch } : b
+      ),
+    });
+  };
+
+  const handleRemoveTextBlock = (blockId: string) => {
+    const remaining = pageTextBlocks.filter((b) => b.id !== blockId);
+    updateCurrentPage({ textBlocks: remaining.length > 0 ? remaining : undefined });
+    onSelectTextBlock?.(remaining[0]?.id || null);
+  };
+
+  const updateTextPadFromPointer = (clientX: number, clientY: number) => {
+    const pad = textPadRef.current;
+    if (!pad || !activeTextBlock) return;
+    const rect = pad.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nextX = Math.max(4, Math.min(96, ((clientX - rect.left) / rect.width) * 100));
+    const nextY = Math.max(4, Math.min(96, ((clientY - rect.top) / rect.height) * 100));
+    updateActiveTextBlock({
+      x: Math.round(nextX * 10) / 10,
+      y: Math.round(nextY * 10) / 10,
+    });
   };
 
   const updateLogoPadFromPointer = (clientX: number, clientY: number) => {
@@ -148,6 +246,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 
   const handleSelectPage = (idx: number) => {
     onSelectPage(idx);
+    onSelectTextBlock?.(pages[idx]?.textBlocks?.[0]?.id || null);
     onJumpToPageInBook(idx);
     setStatusError(null);
   };
@@ -175,7 +274,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     setStatusError(null);
   };
 
-  const handleAddPage = (layout: 'image' | 'video') => {
+  const handleAddPage = (layout: 'image' | 'video' | 'text') => {
     if (pages.length >= 24) {
       setStatusError('Booklets can have up to 24 pages.');
       return;
@@ -183,10 +282,24 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
     const newPage: BookPage = {
       id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       layout,
-      title: layout === 'video' ? `Video Page ${pages.length + 1}` : `Photo Page ${pages.length + 1}`,
+      title:
+        layout === 'video'
+          ? `Video Page ${pages.length + 1}`
+          : layout === 'text'
+            ? `Text Page ${pages.length + 1}`
+            : `Photo Page ${pages.length + 1}`,
       ...(layout === 'image'
         ? { imageUrl: DEFAULT_COVER_IMAGE }
-        : { videoUrl: DEFAULT_VIDEO_URL }),
+        : layout === 'video'
+          ? { videoUrl: DEFAULT_VIDEO_URL }
+          : {
+              textHeading: '',
+              textBody: '',
+              textAlign: 'left',
+              textFont: 'serif',
+              textSize: 'md',
+              pageBg: 'white',
+            }),
     };
     const insertAt = safeIdx + 1;
     const next = [...pages.slice(0, insertAt), newPage, ...pages.slice(insertAt)];
@@ -218,7 +331,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'image' | 'video' | 'logo' | 'cover-bg'
+    target: 'image' | 'video' | 'logo' | 'corner-logo' | 'cover-bg'
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -230,11 +343,20 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 
     try {
       const preparedFile =
-        target === 'logo'
-          ? await prepareImageForUpload(file, { preserveTransparency: true, maxDimension: 1024 })
-          : target === 'cover-bg' || (target === 'image' && !file.type.startsWith('video/'))
-            ? await prepareImageForUpload(file, { maxDimension: 1920 })
-            : file;
+        target === 'logo' || target === 'corner-logo'
+          ? await prepareImageForUpload(file, {
+              preserveTransparency: true,
+              maxDimension: 1024,
+              maxBytes: 250 * 1024,
+            })
+          : target === 'cover-bg'
+            ? await prepareImageForUpload(file, { maxDimension: 1400, maxBytes: 250 * 1024 })
+            : target === 'image' && !file.type.startsWith('video/')
+              ? await prepareImageForUpload(file, {
+                  maxDimension: safeIdx === 0 ? 1400 : 1920,
+                  maxBytes: safeIdx === 0 ? 250 * 1024 : 900 * 1024,
+                })
+              : file;
       const uploaded = await uploadMediaFile(preparedFile);
       if (target === 'logo') {
         updateCurrentPage({
@@ -242,6 +364,14 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
           logoUrl: uploaded.url,
         });
         setStatusMessage(`Uploaded "${file.name}" and created its logo link.`);
+      } else if (target === 'corner-logo') {
+        updateCurrentPage({
+          logoUrl: uploaded.url,
+          logoX: typeof currentPage.logoX === 'number' ? currentPage.logoX : 88,
+          logoY: typeof currentPage.logoY === 'number' ? currentPage.logoY : 88,
+          logoScale: typeof currentPage.logoScale === 'number' ? currentPage.logoScale : 18,
+        });
+        setStatusMessage(`Uploaded "${file.name}" to the page corner.`);
       } else if (target === 'cover-bg') {
         updateCurrentPage({
           layout: 'cover',
@@ -265,6 +395,46 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
       }
     } catch (err) {
       setStatusError(formatServiceError(err, 'Upload failed.'));
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleFontUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'block' | 'page'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) {
+      setStatusError('Please upload a .ttf, .otf, .woff, or .woff2 font file.');
+      return;
+    }
+
+    setIsUploading(true);
+    setStatusError(null);
+    setStatusMessage(null);
+
+    try {
+      const uploaded = await uploadMediaFile(file);
+      const fontName = formatFontDisplayName(file.name);
+      void loadCustomFont(uploaded.url);
+      if (target === 'block' && activeTextBlock) {
+        updateActiveTextBlock({
+          customFontUrl: uploaded.url,
+          customFontName: fontName,
+        });
+      } else {
+        updateCurrentPage({
+          customFontUrl: uploaded.url,
+          customFontName: fontName,
+        });
+      }
+      setStatusMessage(`Uploaded font "${fontName}" and applied it.`);
+    } catch (err) {
+      setStatusError(formatServiceError(err, 'Font upload failed.'));
     } finally {
       setIsUploading(false);
     }
@@ -490,6 +660,608 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
 
   const isOwnerOfCurrentShare = Boolean(user && sharedId && sharedOwnerId === user.uid);
   const detectedVideo = detectVideoSource(currentPage.videoUrl);
+  const otherLogoPage = pages.find((pg, idx) => idx !== safeIdx && Boolean(pg.logoUrl));
+  const reusableBookletLogoUrl = otherLogoPage?.logoUrl || DEFAULT_COVER_LOGO;
+  const cornerLogoX = typeof currentPage.logoX === 'number' ? currentPage.logoX : 88;
+  const cornerLogoY = typeof currentPage.logoY === 'number' ? currentPage.logoY : 88;
+  const cornerLogoScale = typeof currentPage.logoScale === 'number' ? currentPage.logoScale : 18;
+
+  const uploadedBookletFonts: Array<{ url: string; name: string }> = [];
+  const seenFontUrls = new Set<string>();
+  for (const pg of pages) {
+    if (pg.customFontUrl && !seenFontUrls.has(pg.customFontUrl)) {
+      seenFontUrls.add(pg.customFontUrl);
+      uploadedBookletFonts.push({
+        url: pg.customFontUrl,
+        name: pg.customFontName || formatFontDisplayName(pg.customFontUrl),
+      });
+    }
+    if (Array.isArray(pg.textBlocks)) {
+      for (const blk of pg.textBlocks) {
+        if (blk.customFontUrl && !seenFontUrls.has(blk.customFontUrl)) {
+          seenFontUrls.add(blk.customFontUrl);
+          uploadedBookletFonts.push({
+            url: blk.customFontUrl,
+            name: blk.customFontName || formatFontDisplayName(blk.customFontUrl),
+          });
+        }
+      }
+    }
+  }
+
+  const TEXT_COLOR_SWATCHES = [
+    '#ffffff',
+    '#1c1917',
+    '#d4af37',
+    '#f43f5e',
+    '#fb923c',
+    '#10b981',
+    '#38bdf8',
+    '#a855f7',
+  ];
+
+  const freeTextSection = (
+    <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Type className="w-3.5 h-3.5 text-stone-700" />
+          <span className="text-[11px] font-semibold text-stone-800">
+            {currentPage.layout === 'text'
+              ? 'Extra Floating Text (Optional)'
+              : safeIdx === 0
+                ? 'Text on Cover (Optional)'
+                : 'Text on Page (Optional)'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={handleAddTextBlock}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-300 bg-white hover:bg-stone-900 hover:text-white hover:border-stone-900 text-[11px] font-medium text-stone-800 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+        >
+          <Plus className="w-3 h-3" />
+          <span>
+            {pageTextBlocks.length > 0
+              ? 'Add Another'
+              : safeIdx === 0
+                ? 'Add Text on Cover'
+                : 'Add Text'}
+          </span>
+        </button>
+      </div>
+
+      {pageTextBlocks.length === 0 ? (
+        <p className="text-[11px] text-stone-500">
+          {safeIdx === 0
+            ? 'Add optional text directly onto the cover and drag it anywhere you want.'
+            : 'Add optional text onto this page and drag it anywhere you want.'}
+        </p>
+      ) : activeTextBlock ? (
+        <div className="space-y-3">
+          {pageTextBlocks.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {pageTextBlocks.map((blk, bIdx) => {
+                const isSel = blk.id === activeTextBlock.id;
+                return (
+                  <button
+                    key={blk.id}
+                    type="button"
+                    onClick={() => onSelectTextBlock?.(blk.id)}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                      isSel
+                        ? 'border-stone-900 bg-stone-900 text-white'
+                        : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                    }`}
+                  >
+                    Text {bIdx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="rounded-lg border border-stone-200 bg-white p-3 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-stone-700">
+                {pageTextBlocks.length > 1
+                  ? `Text Box ${pageTextBlocks.findIndex((b) => b.id === activeTextBlock.id) + 1}`
+                  : safeIdx === 0
+                    ? 'Cover Text Box'
+                    : 'Text Box'}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleRemoveTextBlock(activeTextBlock.id)}
+                className="inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Remove</span>
+              </button>
+            </div>
+
+            <div>
+              <textarea
+                ref={textBoxInputRef}
+                value={activeTextBlock.text}
+                onChange={(e) => updateActiveTextBlock({ text: e.target.value })}
+                rows={2}
+                maxLength={2000}
+                placeholder={
+                  safeIdx === 0
+                    ? 'Type text to show on the cover...'
+                    : 'Type text to place anywhere on this page...'
+                }
+                className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-white text-xs text-stone-900 focus:outline-none focus:border-stone-900 resize-y subtle-scroll"
+              />
+            </div>
+
+            {/* Font Type & Align */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <span className="block text-[10px] font-medium text-stone-500 mb-1">Font Style</span>
+                <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                  {(['serif', 'sans'] as TextFontType[]).map((fontOpt) => (
+                    <button
+                      key={fontOpt}
+                      type="button"
+                      onClick={() =>
+                        updateActiveTextBlock({
+                          font: fontOpt,
+                          customFontUrl: undefined,
+                          customFontName: undefined,
+                        })
+                      }
+                      className={`py-1 rounded text-[11px] font-medium capitalize cursor-pointer ${
+                        !activeTextBlock.customFontUrl &&
+                        (activeTextBlock.font || 'serif') === fontOpt
+                          ? 'bg-white text-stone-900 shadow-2xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      {fontOpt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[10px] font-medium text-stone-500 mb-1">Align</span>
+                <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                  {(
+                    [
+                      { id: 'left', icon: AlignLeft, label: 'Align left' },
+                      { id: 'center', icon: AlignCenter, label: 'Align center' },
+                      { id: 'right', icon: AlignRight, label: 'Align right' },
+                    ] as Array<{ id: TextAlignType; icon: typeof AlignLeft; label: string }>
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = (activeTextBlock.align || 'center') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-label={opt.label}
+                        onClick={() => updateActiveTextBlock({ align: opt.id })}
+                        className={`py-1 flex items-center justify-center rounded cursor-pointer ${
+                          active
+                            ? 'bg-white text-stone-900 shadow-2xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Upload Your Own Font */}
+            <div className="rounded-md border border-stone-200 bg-stone-50/80 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-stone-600">
+                  Custom Font {activeTextBlock.customFontUrl ? `(${activeTextBlock.customFontName || 'Uploaded'})` : '(.ttf, .otf, .woff, .woff2)'}
+                </span>
+                {activeTextBlock.customFontUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveTextBlock({ customFontUrl: undefined, customFontName: undefined })
+                    }
+                    className="text-[10px] text-stone-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+
+              <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-dashed border-stone-300 bg-white hover:bg-stone-100 hover:border-stone-400 text-[11px] font-medium text-stone-700 cursor-pointer transition-colors">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isUploading ? 'Uploading font...' : 'Upload Your Own Font'}</span>
+                <input
+                  type="file"
+                  accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                  disabled={isUploading}
+                  onChange={(e) => handleFontUpload(e, 'block')}
+                  className="sr-only"
+                />
+              </label>
+
+              {uploadedBookletFonts.length > 0 && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className="text-[10px] text-stone-500 mr-0.5">Saved:</span>
+                  {uploadedBookletFonts.map((f) => {
+                    const isUsed = activeTextBlock.customFontUrl === f.url;
+                    return (
+                      <button
+                        key={f.url}
+                        type="button"
+                        onClick={() => {
+                          void loadCustomFont(resolveMediaUrl(f.url));
+                          updateActiveTextBlock({
+                            customFontUrl: f.url,
+                            customFontName: f.name,
+                          });
+                        }}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer truncate max-w-[140px] ${
+                          isUsed
+                            ? 'border-stone-900 bg-stone-900 text-white'
+                            : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                        }`}
+                      >
+                        {f.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Text Size: Quick Presets + Exact px Slider */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-stone-500">Text Size</span>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                    {(
+                      [
+                        { id: 'sm', px: 13, label: 'S' },
+                        { id: 'md', px: 18, label: 'M' },
+                        { id: 'lg', px: 28, label: 'L' },
+                      ] as Array<{ id: TextSizeType; px: number; label: string }>
+                    ).map((sz) => {
+                      const currentPx =
+                        typeof activeTextBlock.fontSizePx === 'number'
+                          ? activeTextBlock.fontSizePx
+                          : activeTextBlock.size === 'sm'
+                            ? 13
+                            : activeTextBlock.size === 'lg'
+                              ? 28
+                              : 18;
+                      const active = currentPx === sz.px;
+                      return (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          onClick={() =>
+                            updateActiveTextBlock({ size: sz.id, fontSizePx: sz.px })
+                          }
+                          className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                            active
+                              ? 'bg-white text-stone-900 shadow-2xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[10px] tabular-nums font-medium text-stone-600 w-9 text-right">
+                    {Math.round(
+                      typeof activeTextBlock.fontSizePx === 'number'
+                        ? activeTextBlock.fontSizePx
+                        : activeTextBlock.size === 'sm'
+                          ? 13
+                          : activeTextBlock.size === 'lg'
+                            ? 28
+                            : 18
+                    )}
+                    px
+                  </span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={72}
+                step={1}
+                aria-label="Text size in pixels"
+                value={
+                  typeof activeTextBlock.fontSizePx === 'number'
+                    ? activeTextBlock.fontSizePx
+                    : activeTextBlock.size === 'sm'
+                      ? 13
+                      : activeTextBlock.size === 'lg'
+                        ? 28
+                        : 18
+                }
+                onChange={(e) =>
+                  updateActiveTextBlock({ fontSizePx: Number(e.target.value) })
+                }
+                className="w-full accent-stone-900 cursor-pointer"
+              />
+            </div>
+
+            {/* Text Colour Picker + Quick Card/Style Presets */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-stone-500">Text Colour</span>
+                {activeTextBlock.color && (
+                  <button
+                    type="button"
+                    onClick={() => updateActiveTextBlock({ color: undefined })}
+                    className="text-[10px] text-stone-500 hover:text-stone-900 cursor-pointer"
+                  >
+                    Reset colour
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <label
+                  title="Pick any text colour"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-white hover:border-stone-400 cursor-pointer"
+                >
+                  <input
+                    type="color"
+                    aria-label="Custom text colour"
+                    value={
+                      activeTextBlock.color ||
+                      (activeTextBlock.theme === 'dark' || activeTextBlock.theme === 'card-light'
+                        ? '#1c1917'
+                        : activeTextBlock.theme === 'gold'
+                          ? '#fcd34d'
+                          : '#ffffff')
+                    }
+                    onChange={(e) => updateActiveTextBlock({ color: e.target.value })}
+                    className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                  />
+                  <span className="text-[10px] font-medium text-stone-700">Pick</span>
+                </label>
+
+                {TEXT_COLOR_SWATCHES.map((hex) => {
+                  const isSel = activeTextBlock.color?.toLowerCase() === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Text colour ${hex}`}
+                      onClick={() => updateActiveTextBlock({ color: hex })}
+                      style={{ backgroundColor: hex }}
+                      className={`w-5 h-5 rounded-full border cursor-pointer transition-transform ${
+                        isSel
+                          ? 'ring-2 ring-stone-900 ring-offset-1 scale-110 border-stone-400'
+                          : 'border-stone-300 hover:scale-105'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div>
+                <span className="block text-[10px] font-medium text-stone-500 mb-1">
+                  Background Card / Style
+                </span>
+                <div className="grid grid-cols-5 gap-1">
+                  {(
+                    [
+                      { id: 'light', label: 'No Card', clearColor: '#ffffff' },
+                      { id: 'dark', label: 'Ink', clearColor: '#1c1917' },
+                      { id: 'gold', label: 'Gold', clearColor: '#fcd34d' },
+                      { id: 'card-light', label: 'Ivory Card', clearColor: null },
+                      { id: 'card-dark', label: 'Dark Card', clearColor: null },
+                    ] as Array<{ id: TextThemeType; label: string; clearColor: string | null }>
+                  ).map((themeOpt) => (
+                    <button
+                      key={themeOpt.id}
+                      type="button"
+                      onClick={() =>
+                        updateActiveTextBlock({
+                          theme: themeOpt.id,
+                          ...(themeOpt.clearColor ? { color: undefined } : {}),
+                        })
+                      }
+                      className={`py-1.5 px-1 rounded-md border text-[10px] font-medium cursor-pointer whitespace-nowrap ${
+                        (activeTextBlock.theme || 'light') === themeOpt.id
+                          ? 'border-stone-900 bg-stone-900 text-white'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                      }`}
+                    >
+                      {themeOpt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Mini-Page Placement Pad */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-stone-600">
+                  Place Anywhere (drag directly on book or pad)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateActiveTextBlock({ x: 50, y: 50 })}
+                  className="text-[10px] font-medium text-stone-600 hover:text-stone-900 cursor-pointer"
+                >
+                  Center
+                </button>
+              </div>
+
+              <div
+                ref={textPadRef}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setIsDraggingTextPad(true);
+                  updateTextPadFromPointer(e.clientX, e.clientY);
+                }}
+                onPointerMove={(e) => {
+                  if (!isDraggingTextPad) return;
+                  updateTextPadFromPointer(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (!isDraggingTextPad) return;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  setIsDraggingTextPad(false);
+                }}
+                onPointerCancel={() => setIsDraggingTextPad(false)}
+                className="relative w-32 aspect-[4/5] mx-auto rounded-md border border-stone-300 bg-white overflow-hidden select-none touch-none cursor-crosshair shadow-2xs"
+              >
+                {currentPage.imageUrl && currentPage.layout !== 'text' && (
+                  <img
+                    src={resolveMediaUrl(currentPage.imageUrl)}
+                    alt=""
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
+                  />
+                )}
+                {currentPage.logoUrl && (
+                  <img
+                    src={resolveMediaUrl(currentPage.logoUrl)}
+                    alt=""
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = renderFallbackLogoDataUrl(currentPage.logoUrl);
+                      if (fallback && e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
+                    style={{
+                      left: `${
+                        typeof currentPage.logoX === 'number'
+                          ? currentPage.logoX
+                          : currentPage.layout === 'cover'
+                            ? 50
+                            : 88
+                      }%`,
+                      top: `${
+                        typeof currentPage.logoY === 'number'
+                          ? currentPage.logoY
+                          : currentPage.layout === 'cover'
+                            ? 50
+                            : 88
+                      }%`,
+                      width: `${
+                        typeof currentPage.logoScale === 'number'
+                          ? currentPage.logoScale
+                          : currentPage.layout === 'cover'
+                            ? 55
+                            : 18
+                      }%`,
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 h-auto object-contain opacity-80 pointer-events-none"
+                  />
+                )}
+                {pageTextBlocks.map((blk, bIdx) => {
+                  const isSel = blk.id === activeTextBlock.id;
+                  return (
+                    <span
+                      key={blk.id}
+                      style={{
+                        left: `${blk.x}%`,
+                        top: `${blk.y}%`,
+                        maxWidth: `${typeof blk.width === 'number' ? blk.width : 76}%`,
+                      }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded text-[8px] font-semibold leading-tight truncate pointer-events-none shadow-xs ${
+                        isSel
+                          ? 'bg-amber-600 text-white ring-2 ring-white'
+                          : 'bg-stone-900/75 text-white/90'
+                      }`}
+                    >
+                      {blk.text.trim() ? blk.text.trim().slice(0, 14) : `Text ${bIdx + 1}`}
+                    </span>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-stone-600 mb-0.5">
+                    <span>Left/Right</span>
+                    <span className="tabular-nums">{Math.round(activeTextBlock.x)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={96}
+                    step={1}
+                    value={activeTextBlock.x}
+                    onChange={(e) =>
+                      updateActiveTextBlock({ x: Number(e.target.value) })
+                    }
+                    className="w-full accent-stone-900 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-stone-600 mb-0.5">
+                    <span>Up/Down</span>
+                    <span className="tabular-nums">{Math.round(activeTextBlock.y)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={96}
+                    step={1}
+                    value={activeTextBlock.y}
+                    onChange={(e) =>
+                      updateActiveTextBlock({ y: Number(e.target.value) })
+                    }
+                    className="w-full accent-stone-900 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-stone-600 mb-0.5">
+                    <span>Width</span>
+                    <span className="tabular-nums">
+                      {Math.round(
+                        typeof activeTextBlock.width === 'number'
+                          ? activeTextBlock.width
+                          : 76
+                      )}
+                      %
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={95}
+                    step={1}
+                    value={
+                      typeof activeTextBlock.width === 'number'
+                        ? activeTextBlock.width
+                        : 76
+                    }
+                    onChange={(e) =>
+                      updateActiveTextBlock({ width: Number(e.target.value) })
+                    }
+                    className="w-full accent-stone-900 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <div
@@ -497,13 +1269,13 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
       onClick={onClose}
     >
       <aside
-        aria-label="Edit photos, videos, and share booklet"
+        aria-label="Edit pages and share booklet"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md h-full bg-white text-stone-900 border-l border-stone-200 shadow-2xl flex flex-col"
       >
         {/* Drawer Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-stone-200">
-          <h2 className="text-sm font-semibold text-stone-900">Edit Photos, Videos &amp; Share</h2>
+          <h2 className="text-sm font-semibold text-stone-900">Edit Pages &amp; Share</h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -677,12 +1449,12 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
               <span className="text-xs font-medium text-stone-600">
                 Pages ({pages.length})
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 flex-wrap justify-end">
                 {pages[0]?.layout !== 'cover' && (
                   <button
                     type="button"
                     onClick={handleAddCover}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3 h-3" />
                     <span>Cover</span>
@@ -691,7 +1463,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAddPage('image')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Photo</span>
@@ -699,10 +1471,18 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAddPage('video')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Video</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddPage('text')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 text-[11px] font-medium text-stone-700 hover:bg-stone-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Text</span>
                 </button>
               </div>
             </div>
@@ -710,6 +1490,24 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
             <div className="flex items-center gap-2 overflow-x-auto pb-1 subtle-scroll">
               {pages.map((page, idx) => {
                 const isSelected = idx === safeIdx;
+                const hasOverlayText = Boolean(
+                  (page.textHeading && page.textHeading.trim()) ||
+                    (page.textBody && page.textBody.trim()) ||
+                    (Array.isArray(page.textBlocks) &&
+                      page.textBlocks.some((b) => b.text && b.text.trim()))
+                );
+                const thumbBg =
+                  page.pageBg === 'navy'
+                    ? 'bg-[#0f2537] text-[#faf5e8]'
+                    : page.pageBg === 'charcoal'
+                      ? 'bg-[#1c1917] text-stone-100'
+                      : page.pageBg === 'sage'
+                        ? 'bg-[#eef3ee] text-[#14261c]'
+                        : page.pageBg === 'cream'
+                          ? 'bg-[#f5ede0] text-stone-900'
+                          : page.pageBg === 'white'
+                            ? 'bg-white text-stone-900'
+                            : 'bg-white text-stone-900';
                 return (
                   <button
                     key={page.id}
@@ -742,12 +1540,24 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                                 e.currentTarget.src = fallback;
                               }
                             }}
-                            className="relative z-10 max-w-[72%] max-h-[55%] object-contain drop-shadow-xs"
+                            className="relative z-10 max-w-[72%] max-h-[55%] object-contain"
                           />
-                        ) : !page.imageUrl ? (
+                        ) : !page.imageUrl && !hasOverlayText ? (
                           <Sparkles className="relative z-10 w-5 h-5 text-stone-500" />
                         ) : null}
                       </>
+                    ) : page.layout === 'text' ? (
+                      <div className={`w-full h-full p-1.5 flex flex-col items-center justify-center ${thumbBg}`}>
+                        {hasOverlayText ? (
+                          <span className="text-[8px] leading-tight font-medium line-clamp-4 text-center break-words">
+                            {page.textHeading?.trim() ||
+                              page.textBody?.trim() ||
+                              page.textBlocks?.[0]?.text?.trim()}
+                          </span>
+                        ) : (
+                          <Type className="w-4 h-4 opacity-60" />
+                        )}
+                      </div>
                     ) : page.layout === 'image' && page.imageUrl ? (
                       <img
                         src={resolveMediaUrl(page.imageUrl)}
@@ -757,6 +1567,30 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                       />
                     ) : (
                       <Film className="w-5 h-5 text-stone-500" />
+                    )}
+                    {page.layout !== 'cover' && page.logoUrl && (
+                      <img
+                        src={resolveMediaUrl(page.logoUrl)}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fallback = renderFallbackLogoDataUrl(page.logoUrl);
+                          if (fallback && e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
+                        style={{
+                          left: `${typeof page.logoX === 'number' ? page.logoX : 88}%`,
+                          top: `${typeof page.logoY === 'number' ? page.logoY : 88}%`,
+                          width: `${typeof page.logoScale === 'number' ? page.logoScale : 18}%`,
+                        }}
+                        className="absolute z-10 -translate-x-1/2 -translate-y-1/2 h-auto object-contain pointer-events-none"
+                      />
+                    )}
+                    {page.layout !== 'text' && hasOverlayText && (
+                      <span className="absolute top-1 left-1 z-20 px-1 py-0.5 rounded bg-stone-900/80 text-[9px] font-semibold text-white leading-none">
+                        T
+                      </span>
                     )}
                     <span className="absolute bottom-1 right-1 z-20 px-1 py-0.5 rounded bg-black/75 text-[10px] font-medium tabular-nums text-white leading-none">
                       {page.layout === 'cover' ? 'Cover' : idx + 1}
@@ -806,8 +1640,8 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
               </div>
             </div>
 
-            {/* Type Toggle: Cover (page 1 only) / Photo / Video */}
-            <div className={`grid gap-1.5 p-1 rounded-lg bg-stone-100 ${safeIdx === 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            {/* Type Toggle: Cover (page 1 only) / Photo / Video / Text */}
+            <div className={`grid gap-1 p-1 rounded-lg bg-stone-100 ${safeIdx === 0 ? 'grid-cols-4' : 'grid-cols-3'}`}>
               {safeIdx === 0 && (
                 <button
                   type="button"
@@ -819,7 +1653,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                       logoUrl: currentPage.logoUrl || DEFAULT_COVER_LOGO,
                     })
                   }
-                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     currentPage.layout === 'cover'
                       ? 'bg-white text-stone-900 shadow-xs'
                       : 'text-stone-600 hover:text-stone-900'
@@ -837,7 +1671,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                     imageUrl: currentPage.imageUrl || DEFAULT_COVER_IMAGE,
                   })
                 }
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   currentPage.layout === 'image'
                     ? 'bg-white text-stone-900 shadow-xs'
                     : 'text-stone-600 hover:text-stone-900'
@@ -854,7 +1688,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                     videoUrl: currentPage.videoUrl || DEFAULT_VIDEO_URL,
                   })
                 }
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   currentPage.layout === 'video'
                     ? 'bg-white text-stone-900 shadow-xs'
                     : 'text-stone-600 hover:text-stone-900'
@@ -863,7 +1697,26 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                 <Film className="w-3.5 h-3.5" />
                 <span>Video</span>
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateCurrentPage({
+                    layout: 'text',
+                    title: currentPage.textHeading?.trim() || currentPage.title || `Text Page ${safeIdx + 1}`,
+                  })
+                }
+                className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  currentPage.layout === 'text'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <Type className="w-3.5 h-3.5" />
+                <span>Text</span>
+              </button>
             </div>
+
+            {currentPage.layout !== 'text' && freeTextSection}
 
             {currentPage.layout === 'cover' ? (
               <div className="space-y-4">
@@ -1106,7 +1959,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                             top: `${typeof currentPage.logoY === 'number' ? currentPage.logoY : 50}%`,
                             width: `${typeof currentPage.logoScale === 'number' ? currentPage.logoScale : 55}%`,
                           }}
-                          className="absolute -translate-x-1/2 -translate-y-1/2 h-auto object-contain pointer-events-none drop-shadow-xs"
+                          className="absolute -translate-x-1/2 -translate-y-1/2 h-auto object-contain pointer-events-none"
                         />
                       </div>
 
@@ -1316,7 +2169,7 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                   </div>
                 </div>
               </div>
-            ) : (
+            ) : currentPage.layout === 'video' ? (
               <div className="space-y-3">
                 <label className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100 hover:border-stone-400 text-xs font-medium text-stone-700 cursor-pointer transition-colors">
                   <Upload className="w-4 h-4" />
@@ -1345,6 +2198,642 @@ export const CustomizeShareDrawer: React.FC<CustomizeShareDrawerProps> = ({
                     Source type: <span className="font-medium uppercase">{detectedVideo}</span>
                   </p>
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <span className="block text-[11px] font-medium text-stone-600 mb-1.5">
+                    Page Paper Tone
+                  </span>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {(
+                      [
+                        { id: 'white', label: 'White', swatch: 'bg-white border-stone-300' },
+                        { id: 'cream', label: 'Cream', swatch: 'bg-[#f5ede0] border-stone-300' },
+                        { id: 'sage', label: 'Sage', swatch: 'bg-[#eef3ee] border-stone-300' },
+                        { id: 'navy', label: 'Navy', swatch: 'bg-[#0f2537] border-[#0f2537]' },
+                        { id: 'charcoal', label: 'Ink', swatch: 'bg-[#1c1917] border-[#1c1917]' },
+                      ] as Array<{ id: PageBgThemeType; label: string; swatch: string }>
+                    ).map((bg) => {
+                      const active =
+                        bg.id === 'white'
+                          ? !currentPage.pageBg || currentPage.pageBg === 'white' || currentPage.pageBg === 'paper'
+                          : currentPage.pageBg === bg.id;
+                      return (
+                        <button
+                          key={bg.id}
+                          type="button"
+                          onClick={() => updateCurrentPage({ pageBg: bg.id })}
+                          title={bg.label}
+                          className={`flex flex-col items-center gap-1 p-1 rounded-md border text-[10px] cursor-pointer transition-all ${
+                            active
+                              ? 'border-stone-900 bg-stone-100 font-semibold text-stone-900'
+                              : 'border-transparent hover:border-stone-200 text-stone-600'
+                          }`}
+                        >
+                          <span className={`w-5 h-5 rounded-full border ${bg.swatch}`} />
+                          <span>{bg.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Text Page Main Editorial Content OR Optional Floating Text Boxes Anywhere */}
+            {currentPage.layout === 'text' && (
+              <div className="pt-3 border-t border-stone-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-stone-700">Page Text</span>
+                  <div className="flex items-center gap-2.5">
+                    {(typeof currentPage.textX === 'number' || typeof currentPage.textY === 'number') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentPage({ textX: undefined, textY: undefined })
+                        }
+                        className="text-[11px] font-medium text-stone-600 hover:text-stone-900 cursor-pointer"
+                      >
+                        Reset center
+                      </button>
+                    )}
+                    {(currentPage.textHeading || currentPage.textBody) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentPage({
+                            textHeading: undefined,
+                            textBody: undefined,
+                            textX: undefined,
+                            textY: undefined,
+                          })
+                        }
+                        className="text-[11px] text-stone-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                    Heading
+                  </label>
+                  <input
+                    type="text"
+                    value={currentPage.textHeading || ''}
+                    onChange={(e) => {
+                      const nextHeading = e.target.value;
+                      updateCurrentPage({
+                        textHeading: nextHeading || undefined,
+                        ...(nextHeading.trim()
+                          ? { title: nextHeading.trim().slice(0, 120) }
+                          : {}),
+                      });
+                    }}
+                    maxLength={160}
+                    placeholder="Chapter or page heading..."
+                    className="w-full px-3 py-2 rounded-lg border border-stone-200 text-xs text-stone-900 focus:outline-none focus:border-stone-900"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-medium text-stone-600">Body Text</label>
+                    <span className="text-[10px] tabular-nums text-stone-400">
+                      {(currentPage.textBody || '').length}/4000
+                    </span>
+                  </div>
+                  <textarea
+                    value={currentPage.textBody || ''}
+                    onChange={(e) =>
+                      updateCurrentPage({
+                        textBody: e.target.value.length > 0 ? e.target.value : undefined,
+                      })
+                    }
+                    rows={4}
+                    maxLength={4000}
+                    placeholder="Write your story, notes, poem, or details here..."
+                    className="w-full px-3 py-2 rounded-lg border border-stone-200 text-xs text-stone-900 focus:outline-none focus:border-stone-900 resize-y subtle-scroll"
+                  />
+                </div>
+
+                <div className="rounded-lg border border-stone-200 bg-stone-50/80 p-3 space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <span className="block text-[10px] font-medium text-stone-500 mb-1">Font Style</span>
+                      <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                        {(['serif', 'sans'] as TextFontType[]).map((fontOpt) => (
+                          <button
+                            key={fontOpt}
+                            type="button"
+                            onClick={() =>
+                              updateCurrentPage({
+                                textFont: fontOpt,
+                                customFontUrl: undefined,
+                                customFontName: undefined,
+                              })
+                            }
+                            className={`py-1 rounded text-[11px] font-medium capitalize cursor-pointer ${
+                              !currentPage.customFontUrl &&
+                              (currentPage.textFont || 'serif') === fontOpt
+                                ? 'bg-white text-stone-900 shadow-2xs'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            {fontOpt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[10px] font-medium text-stone-500 mb-1">Align</span>
+                      <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                        {(
+                          [
+                            { id: 'left', icon: AlignLeft, label: 'Align left' },
+                            { id: 'center', icon: AlignCenter, label: 'Align center' },
+                            { id: 'right', icon: AlignRight, label: 'Align right' },
+                          ] as Array<{ id: TextAlignType; icon: typeof AlignLeft; label: string }>
+                        ).map((opt) => {
+                          const Icon = opt.icon;
+                          const active = (currentPage.textAlign || 'left') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-label={opt.label}
+                              onClick={() => updateCurrentPage({ textAlign: opt.id })}
+                              className={`py-1 flex items-center justify-center rounded cursor-pointer ${
+                                active
+                                  ? 'bg-white text-stone-900 shadow-2xs'
+                                  : 'text-stone-600 hover:text-stone-900'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Upload Your Own Font for Text Page */}
+                  <div className="rounded-md border border-stone-200 bg-white p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-stone-600">
+                        Custom Font {currentPage.customFontUrl ? `(${currentPage.customFontName || 'Uploaded'})` : '(.ttf, .otf, .woff, .woff2)'}
+                      </span>
+                      {currentPage.customFontUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCurrentPage({ customFontUrl: undefined, customFontName: undefined })
+                          }
+                          className="text-[10px] text-stone-500 hover:text-rose-600 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100 hover:border-stone-400 text-[11px] font-medium text-stone-700 cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{isUploading ? 'Uploading font...' : 'Upload Your Own Font'}</span>
+                      <input
+                        type="file"
+                        accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                        disabled={isUploading}
+                        onChange={(e) => handleFontUpload(e, 'page')}
+                        className="sr-only"
+                      />
+                    </label>
+                    {uploadedBookletFonts.length > 0 && (
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <span className="text-[10px] text-stone-500 mr-0.5">Saved:</span>
+                        {uploadedBookletFonts.map((f) => {
+                          const isUsed = currentPage.customFontUrl === f.url;
+                          return (
+                            <button
+                              key={f.url}
+                              type="button"
+                              onClick={() => {
+                                void loadCustomFont(resolveMediaUrl(f.url));
+                                updateCurrentPage({
+                                  customFontUrl: f.url,
+                                  customFontName: f.name,
+                                });
+                              }}
+                              className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer truncate max-w-[140px] ${
+                                isUsed
+                                  ? 'border-stone-900 bg-stone-900 text-white'
+                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                              }`}
+                            >
+                              {f.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Size Slider + S/M/L */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-stone-500">Text Size</span>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-stone-200/70">
+                          {(
+                            [
+                              { id: 'sm', px: 13, label: 'S' },
+                              { id: 'md', px: 15, label: 'M' },
+                              { id: 'lg', px: 18, label: 'L' },
+                            ] as Array<{ id: TextSizeType; px: number; label: string }>
+                          ).map((sz) => {
+                            const currentPx =
+                              typeof currentPage.textFontSizePx === 'number'
+                                ? currentPage.textFontSizePx
+                                : currentPage.textSize === 'sm'
+                                  ? 13
+                                  : currentPage.textSize === 'lg'
+                                    ? 18
+                                    : 15;
+                            const active = currentPx === sz.px;
+                            return (
+                              <button
+                                key={sz.id}
+                                type="button"
+                                onClick={() =>
+                                  updateCurrentPage({ textSize: sz.id, textFontSizePx: sz.px })
+                                }
+                                className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                                  active
+                                    ? 'bg-white text-stone-900 shadow-2xs'
+                                    : 'text-stone-600 hover:text-stone-900'
+                                }`}
+                              >
+                                {sz.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="text-[10px] tabular-nums font-medium text-stone-600 w-9 text-right">
+                          {Math.round(
+                            typeof currentPage.textFontSizePx === 'number'
+                              ? currentPage.textFontSizePx
+                              : currentPage.textSize === 'sm'
+                                ? 13
+                                : currentPage.textSize === 'lg'
+                                  ? 18
+                                  : 15
+                          )}
+                          px
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={48}
+                      step={1}
+                      aria-label="Page text size in pixels"
+                      value={
+                        typeof currentPage.textFontSizePx === 'number'
+                          ? currentPage.textFontSizePx
+                          : currentPage.textSize === 'sm'
+                            ? 13
+                            : currentPage.textSize === 'lg'
+                              ? 18
+                              : 15
+                      }
+                      onChange={(e) =>
+                        updateCurrentPage({ textFontSizePx: Number(e.target.value) })
+                      }
+                      className="w-full accent-stone-900 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Text Colour Picker */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-stone-500">Text Colour</span>
+                      {currentPage.textColor && (
+                        <button
+                          type="button"
+                          onClick={() => updateCurrentPage({ textColor: undefined })}
+                          className="text-[10px] text-stone-500 hover:text-stone-900 cursor-pointer"
+                        >
+                          Reset colour
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <label
+                        title="Pick any text colour"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-white hover:border-stone-400 cursor-pointer"
+                      >
+                        <input
+                          type="color"
+                          aria-label="Custom page text colour"
+                          value={
+                            currentPage.textColor ||
+                            (currentPage.pageBg === 'navy' || currentPage.pageBg === 'charcoal'
+                              ? '#faf5e8'
+                              : '#1c1917')
+                          }
+                          onChange={(e) => updateCurrentPage({ textColor: e.target.value })}
+                          className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                        />
+                        <span className="text-[10px] font-medium text-stone-700">Pick</span>
+                      </label>
+                      {TEXT_COLOR_SWATCHES.map((hex) => {
+                        const isSel = currentPage.textColor?.toLowerCase() === hex.toLowerCase();
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Page text colour ${hex}`}
+                            onClick={() => updateCurrentPage({ textColor: hex })}
+                            style={{ backgroundColor: hex }}
+                            className={`w-5 h-5 rounded-full border cursor-pointer transition-transform ${
+                              isSel
+                                ? 'ring-2 ring-stone-900 ring-offset-1 scale-110 border-stone-400'
+                                : 'border-stone-300 hover:scale-105'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-stone-500">
+                    Tip: Drag text directly on the page to move it anywhere, or add extra text boxes below.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Legacy heading/caption compatibility block if an existing Cover/Photo/Video page already uses it */}
+            {currentPage.layout !== 'text' && (currentPage.textHeading || currentPage.textBody) && (
+              <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-stone-700">Page Caption</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCurrentPage({
+                        textHeading: undefined,
+                        textBody: undefined,
+                      })
+                    }
+                    className="text-[11px] text-stone-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Clear caption
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={currentPage.textHeading || ''}
+                  onChange={(e) =>
+                    updateCurrentPage({ textHeading: e.target.value || undefined })
+                  }
+                  maxLength={160}
+                  placeholder="Heading..."
+                  className="w-full px-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-900 focus:outline-none focus:border-stone-900"
+                />
+                <textarea
+                  value={currentPage.textBody || ''}
+                  onChange={(e) =>
+                    updateCurrentPage({
+                      textBody: e.target.value.length > 0 ? e.target.value : undefined,
+                    })
+                  }
+                  rows={2}
+                  maxLength={4000}
+                  placeholder="Caption..."
+                  className="w-full px-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-900 focus:outline-none focus:border-stone-900 resize-y"
+                />
+              </div>
+            )}
+
+            {/* Optional Extra Floating Text on Text Pages */}
+            {currentPage.layout === 'text' && (
+              <div className="pt-3 border-t border-stone-100">
+                {freeTextSection}
+              </div>
+            )}
+
+            {/* Optional Corner Logo on Any Non-Cover Page (Text, Video, Photo) */}
+            {currentPage.layout !== 'cover' && (
+              <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-stone-700" />
+                    <span className="text-[11px] font-semibold text-stone-800">
+                      Corner Logo (Optional)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateCurrentPage({
+                          logoUrl: reusableBookletLogoUrl,
+                          logoX: typeof currentPage.logoX === 'number' ? currentPage.logoX : 88,
+                          logoY: typeof currentPage.logoY === 'number' ? currentPage.logoY : 88,
+                          logoScale:
+                            typeof currentPage.logoScale === 'number' ? currentPage.logoScale : 18,
+                        });
+                        setStatusMessage(
+                          otherLogoPage
+                            ? 'Placed your booklet logo in the bottom corner.'
+                            : 'Placed crest logo in the bottom corner.'
+                        );
+                      }}
+                      className="text-[11px] font-medium text-stone-600 hover:text-stone-900 cursor-pointer"
+                    >
+                      {otherLogoPage ? 'Use Booklet Logo' : 'Use Crest Logo'}
+                    </button>
+                    {currentPage.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentPage({
+                            logoUrl: undefined,
+                            logoX: undefined,
+                            logoY: undefined,
+                            logoScale: undefined,
+                          })
+                        }
+                        className="text-[11px] text-stone-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <label className="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100 hover:border-stone-400 text-xs font-medium text-stone-700 cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {isUploading ? 'Uploading logo...' : 'Upload Corner Logo (PNG, SVG, WebP)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    disabled={isUploading || isGeneratingLogo}
+                    onChange={(e) => handleFileUpload(e, 'corner-logo')}
+                    className="sr-only"
+                  />
+                </label>
+
+                <input
+                  type="url"
+                  value={currentPage.logoUrl || ''}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value || undefined;
+                    updateCurrentPage({
+                      logoUrl: nextUrl,
+                      ...(nextUrl
+                        ? {
+                            logoX: typeof currentPage.logoX === 'number' ? currentPage.logoX : 88,
+                            logoY: typeof currentPage.logoY === 'number' ? currentPage.logoY : 88,
+                            logoScale:
+                              typeof currentPage.logoScale === 'number'
+                                ? currentPage.logoScale
+                                : 18,
+                          }
+                        : {}),
+                    });
+                  }}
+                  placeholder="Or paste logo URL (https://.../logo.png)"
+                  className="w-full px-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-900 focus:outline-none focus:border-stone-900"
+                />
+
+                {currentPage.logoUrl && (
+                  <div className="rounded-lg border border-stone-200 bg-stone-50/80 p-3 space-y-2.5">
+                    <div>
+                      <span className="block text-[10px] font-medium text-stone-500 mb-1.5">
+                        Corner Position (or drag directly on the page)
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { label: 'Bottom Left', x: 12, y: 88 },
+                            { label: 'Bottom Right', x: 88, y: 88 },
+                            { label: 'Top Left', x: 12, y: 12 },
+                            { label: 'Top Right', x: 88, y: 12 },
+                          ] as const
+                        ).map((corner) => {
+                          const isCurrentCorner =
+                            Math.abs(cornerLogoX - corner.x) <= 4 &&
+                            Math.abs(cornerLogoY - corner.y) <= 4;
+                          return (
+                            <button
+                              key={corner.label}
+                              type="button"
+                              onClick={() =>
+                                updateCurrentPage({ logoX: corner.x, logoY: corner.y })
+                              }
+                              className={`py-1.5 px-2 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                                isCurrentCorner
+                                  ? 'border-stone-900 bg-stone-900 text-white'
+                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                              }`}
+                            >
+                              {corner.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-stone-600 mb-0.5">
+                        <span>Logo Size</span>
+                        <span className="tabular-nums font-medium">
+                          {Math.round(cornerLogoScale)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={45}
+                        step={1}
+                        aria-label="Corner logo size"
+                        value={Math.max(10, Math.min(45, cornerLogoScale))}
+                        onChange={(e) =>
+                          updateCurrentPage({ logoScale: Number(e.target.value) })
+                        }
+                        className="w-full accent-stone-900 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] text-stone-600 mb-0.5">
+                          <span>Left / Right</span>
+                          <span className="tabular-nums">{Math.round(cornerLogoX)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={95}
+                          step={1}
+                          aria-label="Corner logo horizontal position"
+                          value={cornerLogoX}
+                          onChange={(e) => updateCurrentPage({ logoX: Number(e.target.value) })}
+                          className="w-full accent-stone-900 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] text-stone-600 mb-0.5">
+                          <span>Up / Down</span>
+                          <span className="tabular-nums">{Math.round(cornerLogoY)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={95}
+                          step={1}
+                          aria-label="Corner logo vertical position"
+                          value={cornerLogoY}
+                          onChange={(e) => updateCurrentPage({ logoY: Number(e.target.value) })}
+                          className="w-full accent-stone-900 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    {pages.filter((pg) => pg.layout !== 'cover').length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = pages.map((pg) =>
+                            pg.layout === 'cover'
+                              ? pg
+                              : {
+                                  ...pg,
+                                  logoUrl: currentPage.logoUrl,
+                                  logoX: cornerLogoX,
+                                  logoY: cornerLogoY,
+                                  logoScale: cornerLogoScale,
+                                }
+                          );
+                          onUpdatePages(next);
+                          setStatusMessage('Applied corner logo to all inner pages.');
+                        }}
+                        className="w-full py-1.5 px-3 rounded-md border border-stone-300 bg-white hover:bg-stone-900 hover:text-white hover:border-stone-900 text-[11px] font-medium text-stone-800 transition-colors cursor-pointer"
+                      >
+                        {pages[0]?.layout === 'cover'
+                          ? 'Apply to All Inner Pages'
+                          : 'Apply to All Pages'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

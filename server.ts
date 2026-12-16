@@ -20,13 +20,14 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v']);
+const ALLOWED_FONT_EXTS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 function resolveSafeExtension(originalname: string, mimetype: string): string {
   const ext = path.extname(originalname || '').toLowerCase();
-  if (ALLOWED_IMAGE_EXTS.has(ext) || ALLOWED_VIDEO_EXTS.has(ext)) {
+  if (ALLOWED_IMAGE_EXTS.has(ext) || ALLOWED_VIDEO_EXTS.has(ext) || ALLOWED_FONT_EXTS.has(ext)) {
     return ext;
   }
-  const mime = (mimetype || '').toLowerCase();
+  const mime = (mimetype || '').toLowerCase().split(';')[0].trim();
   if (mime === 'image/png') return '.png';
   if (mime === 'image/jpeg' || mime === 'image/jpg') return '.jpg';
   if (mime === 'image/webp') return '.webp';
@@ -34,6 +35,10 @@ function resolveSafeExtension(originalname: string, mimetype: string): string {
   if (mime === 'video/mp4') return '.mp4';
   if (mime === 'video/webm') return '.webm';
   if (mime === 'video/quicktime') return '.mov';
+  if (mime === 'font/woff2' || mime === 'application/font-woff2') return '.woff2';
+  if (mime === 'font/woff' || mime === 'application/font-woff' || mime === 'application/x-font-woff') return '.woff';
+  if (mime === 'font/ttf' || mime === 'application/x-font-ttf' || mime === 'application/x-font-truetype') return '.ttf';
+  if (mime === 'font/otf' || mime === 'application/x-font-opentype' || mime === 'application/vnd.ms-opentype') return '.otf';
   return '';
 }
 
@@ -58,11 +63,22 @@ const upload = multer({
     const mime = (file.mimetype || '').toLowerCase();
     const isAllowedImage = ALLOWED_IMAGE_EXTS.has(ext) && (!mime || mime.startsWith('image/'));
     const isAllowedVideo = ALLOWED_VIDEO_EXTS.has(ext) && (!mime || mime.startsWith('video/'));
+    const isAllowedFont =
+      ALLOWED_FONT_EXTS.has(ext) &&
+      (!mime ||
+        mime.startsWith('font/') ||
+        mime.includes('font') ||
+        mime === 'application/octet-stream' ||
+        mime === 'application/vnd.ms-opentype');
 
-    if (isAllowedImage || isAllowedVideo) {
+    if (isAllowedImage || isAllowedVideo || isAllowedFont) {
       cb(null, true);
     } else {
-      cb(new Error('Unsupported file format. Upload JPG, PNG, WebP, GIF, MP4, WebM, or MOV files.'));
+      cb(
+        new Error(
+          'Unsupported file format. Upload JPG, PNG, WebP, GIF, MP4, WebM, MOV, TTF, OTF, WOFF, or WOFF2 files.'
+        )
+      );
     }
   },
 });
@@ -72,12 +88,15 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.use(express.json({ limit: '1mb' }));
 
-  // Serve uploaded media files with native range support for video seeking
+  // Serve uploaded media and font files with CORS & range support
   app.use(
     '/uploads',
     express.static(UPLOADS_DIR, {
       maxAge: '7d',
       fallthrough: false,
+      setHeaders: (res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+      },
     })
   );
 
@@ -118,7 +137,11 @@ async function startServer() {
       }
 
       const ext = path.extname(req.file.filename).toLowerCase();
-      const kind = ALLOWED_VIDEO_EXTS.has(ext) ? 'video' : 'image';
+      const kind = ALLOWED_VIDEO_EXTS.has(ext)
+        ? 'video'
+        : ALLOWED_FONT_EXTS.has(ext)
+          ? 'font'
+          : 'image';
       res.status(200).json({
         ok: true,
         url: `/uploads/${req.file.filename}`,

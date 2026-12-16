@@ -18,10 +18,9 @@ interface FlipBookReaderProps {
   isMuted: boolean;
   singlePage?: boolean;
   isCoverEditable?: boolean;
-  onUpdateCoverLogo?: (
-    pageId: string,
-    patch: { logoX?: number; logoY?: number; logoScale?: number }
-  ) => void;
+  selectedTextBlockId?: string | null;
+  onSelectTextBlock?: (pageId: string, blockId: string) => void;
+  onUpdatePage?: (pageId: string, patch: Partial<BookPage>) => void;
   onPageChange: (pageIndex: number) => void;
 }
 
@@ -63,7 +62,9 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
       isMuted,
       singlePage = false,
       isCoverEditable = false,
-      onUpdateCoverLogo,
+      selectedTextBlockId = null,
+      onSelectTextBlock,
+      onUpdatePage,
       onPageChange,
     },
     ref
@@ -493,7 +494,9 @@ export const FlipBookReader = React.forwardRef<FlipBookHandle, FlipBookReaderPro
               hasCover={hasCover}
               singlePage={singlePage}
               isCoverEditable={isCoverEditable}
-              onUpdateCoverLogo={onUpdateCoverLogo}
+              selectedTextBlockId={selectedTextBlockId}
+              onSelectTextBlock={onSelectTextBlock}
+              onUpdatePage={onUpdatePage}
             />,
             node,
             initialNodePage.id

@@ -2,7 +2,7 @@
   "entities": {
     "Booklet": {
       "title": "Booklet",
-      "description": "A shareable interactive page-flip booklet composed of image, video, and optional cover pages with a logo.",
+      "description": "A shareable interactive page-flip booklet composed of image, video, text, and optional cover pages with logos and freely positioned text blocks with custom colors, sizes, and uploaded fonts.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -20,7 +20,7 @@
         },
         "pages": {
           "type": "array",
-          "description": "Ordered array of 2 to 24 media pages (image, video, or cover with optional logoUrl, logoX, logoY, logoScale; no base64 blobs)."
+          "description": "Ordered array of 2 to 24 media/text pages (image, video, text, or cover with optional logoUrl, logoX/Y/Scale, textHeading/textBody/styling/textColor/textFontSizePx/customFontUrl/customFontName, and textBlocks array supporting color, fontSizePx, customFontUrl, customFontName; no base64 blobs)."
         },
         "createdAt": {
           "type": "string",
@@ -41,7 +41,7 @@
       "schema": {
         "$ref": "#/entities/Booklet"
       },
-      "description": "Shareable photo and video booklets readable by link ID and editable only by their verified owner."
+      "description": "Shareable photo, video, and text booklets readable by link ID and editable only by their verified owner."
     }
   }
 }

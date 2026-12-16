@@ -17,10 +17,9 @@ body {
   overflow-x: hidden;
 }
 
-/* Tactile archival paper grain overlay (pure SVG data URI, zero external calls) */
+/* Crisp pure white page surface */
 .paper-grain {
-  background-color: #fbf8f1;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.045'/%3E%3C/svg%3E");
+  background-color: #ffffff;
 }
 
 /* StPageFlip refinement: natural paper-book shadow on white canvas */

@@ -35,15 +35,84 @@ service cloud.firestore {
       return url is string && url.size() >= 1 && url.size() <= 1000 && !url.matches('^data:.*');
     }
 
+    function isValidHexColor(val) {
+      return val is string && val.size() >= 4 && val.size() <= 9 && val.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isValidTextBlock(block) {
+      return block is map
+        && block.keys().hasAll(['id', 'text', 'x', 'y'])
+        && block.keys().hasOnly([
+          'id',
+          'text',
+          'x',
+          'y',
+          'width',
+          'align',
+          'font',
+          'size',
+          'fontSizePx',
+          'color',
+          'customFontUrl',
+          'customFontName',
+          'theme'
+        ])
+        && block.id is string
+        && block.id.size() >= 1
+        && block.id.size() <= 64
+        && block.text is string
+        && block.text.size() >= 1
+        && block.text.size() <= 2000
+        && block.x is number
+        && block.x >= 0
+        && block.x <= 100
+        && block.y is number
+        && block.y >= 0
+        && block.y <= 100
+        && (!('width' in block) || block.width == null || (block.width is number && block.width >= 15 && block.width <= 100))
+        && (!('align' in block) || block.align == null || (block.align is string && block.align.size() <= 16 && (block.align == 'left' || block.align == 'center' || block.align == 'right')))
+        && (!('font' in block) || block.font == null || (block.font is string && block.font.size() <= 16 && (block.font == 'serif' || block.font == 'sans')))
+        && (!('size' in block) || block['size'] == null || (block['size'] is string && block['size'].size() <= 16 && (block['size'] == 'sm' || block['size'] == 'md' || block['size'] == 'lg')))
+        && (!('fontSizePx' in block) || block.fontSizePx == null || (block.fontSizePx is number && block.fontSizePx >= 8 && block.fontSizePx <= 120))
+        && (!('color' in block) || block.color == null || isValidHexColor(block.color))
+        && (!('customFontUrl' in block) || block.customFontUrl == null || isSafeMediaUrl(block.customFontUrl))
+        && (!('customFontName' in block) || block.customFontName == null || (block.customFontName is string && block.customFontName.size() <= 80))
+        && (!('theme' in block) || block.theme == null || (block.theme is string && block.theme.size() <= 24 && (block.theme == 'light' || block.theme == 'dark' || block.theme == 'gold' || block.theme == 'card-light' || block.theme == 'card-dark')));
+    }
+
     function isValidPage(page) {
       return page is map
         && page.keys().hasAll(['id', 'layout', 'title'])
-        && page.keys().hasOnly(['id', 'layout', 'title', 'imageUrl', 'videoUrl', 'logoUrl', 'logoX', 'logoY', 'logoScale'])
+        && page.keys().hasOnly([
+          'id',
+          'layout',
+          'title',
+          'imageUrl',
+          'videoUrl',
+          'logoUrl',
+          'logoX',
+          'logoY',
+          'logoScale',
+          'textHeading',
+          'textBody',
+          'textX',
+          'textY',
+          'textAlign',
+          'textFont',
+          'textSize',
+          'textFontSizePx',
+          'textColor',
+          'customFontUrl',
+          'customFontName',
+          'textTheme',
+          'pageBg',
+          'textBlocks'
+        ])
         && page.id is string
         && page.id.size() >= 1
         && page.id.size() <= 64
         && page.layout is string
-        && (page.layout == 'image' || page.layout == 'video' || page.layout == 'cover')
+        && (page.layout == 'image' || page.layout == 'video' || page.layout == 'cover' || page.layout == 'text')
         && page.title is string
         && page.title.size() >= 1
         && page.title.size() <= 120
@@ -52,7 +121,25 @@ service cloud.firestore {
         && (!('logoUrl' in page) || page.logoUrl == null || isSafeMediaUrl(page.logoUrl))
         && (!('logoX' in page) || page.logoX == null || (page.logoX is number && page.logoX >= 0 && page.logoX <= 100))
         && (!('logoY' in page) || page.logoY == null || (page.logoY is number && page.logoY >= 0 && page.logoY <= 100))
-        && (!('logoScale' in page) || page.logoScale == null || (page.logoScale is number && page.logoScale >= 10 && page.logoScale <= 100));
+        && (!('logoScale' in page) || page.logoScale == null || (page.logoScale is number && page.logoScale >= 10 && page.logoScale <= 100))
+        && (!('textHeading' in page) || page.textHeading == null || (page.textHeading is string && page.textHeading.size() <= 160))
+        && (!('textBody' in page) || page.textBody == null || (page.textBody is string && page.textBody.size() <= 4000))
+        && (!('textX' in page) || page.textX == null || (page.textX is number && page.textX >= 0 && page.textX <= 100))
+        && (!('textY' in page) || page.textY == null || (page.textY is number && page.textY >= 0 && page.textY <= 100))
+        && (!('textAlign' in page) || page.textAlign == null || (page.textAlign is string && page.textAlign.size() <= 16 && (page.textAlign == 'left' || page.textAlign == 'center' || page.textAlign == 'right')))
+        && (!('textFont' in page) || page.textFont == null || (page.textFont is string && page.textFont.size() <= 16 && (page.textFont == 'serif' || page.textFont == 'sans')))
+        && (!('textSize' in page) || page.textSize == null || (page.textSize is string && page.textSize.size() <= 16 && (page.textSize == 'sm' || page.textSize == 'md' || page.textSize == 'lg')))
+        && (!('textFontSizePx' in page) || page.textFontSizePx == null || (page.textFontSizePx is number && page.textFontSizePx >= 8 && page.textFontSizePx <= 120))
+        && (!('textColor' in page) || page.textColor == null || isValidHexColor(page.textColor))
+        && (!('customFontUrl' in page) || page.customFontUrl == null || isSafeMediaUrl(page.customFontUrl))
+        && (!('customFontName' in page) || page.customFontName == null || (page.customFontName is string && page.customFontName.size() <= 80))
+        && (!('textTheme' in page) || page.textTheme == null || (page.textTheme is string && page.textTheme.size() <= 24 && (page.textTheme == 'light' || page.textTheme == 'dark' || page.textTheme == 'gold' || page.textTheme == 'card-light' || page.textTheme == 'card-dark')))
+        && (!('pageBg' in page) || page.pageBg == null || (page.pageBg is string && page.pageBg.size() <= 24 && (page.pageBg == 'paper' || page.pageBg == 'white' || page.pageBg == 'cream' || page.pageBg == 'sage' || page.pageBg == 'navy' || page.pageBg == 'charcoal')))
+        && (!('textBlocks' in page) || page.textBlocks == null || (
+          page.textBlocks is list
+          && page.textBlocks.size() <= 12
+          && (page.textBlocks.size() == 0 || isValidTextBlock(page.textBlocks[0]))
+        ));
     }
 
     function isValidBooklet(data) {

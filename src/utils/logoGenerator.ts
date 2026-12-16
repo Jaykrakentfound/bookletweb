@@ -354,7 +354,7 @@ export async function prepareImageForUpload(
     }
 
     if (!outBlob || outBlob.size > maxBytes) {
-      for (const quality of [0.88, 0.78, 0.68]) {
+      for (const quality of [0.88, 0.78, 0.68, 0.56]) {
         const candidate = await encode('image/jpeg', quality);
         if (candidate) {
           outBlob = candidate;

@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
@@ -15,7 +15,20 @@ const firebaseConfig = {
 const FIRESTORE_DATABASE_ID = 'ai-studio-foliospine-5d4cafdf-0d2d-4350-919a-dd5dd0267ffb';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
+
+function createFirestoreDb() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      FIRESTORE_DATABASE_ID
+    );
+  } catch {
+    return getFirestore(app, FIRESTORE_DATABASE_ID);
+  }
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
@@ -72,13 +85,22 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady().catch(() => undefined);
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (message.includes('the client is offline')) {
+      console.warn('Firestore backend could not be reached from this connection (offline or blocked).');
     }
   }
 }
 
-testConnection();
+if (typeof window !== 'undefined') {
+  testConnection();
+}

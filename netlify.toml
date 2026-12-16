@@ -36,6 +36,13 @@
   force = true
 
 [[redirects]]
+  from = "/index.html"
+  query = { book = ":book" }
+  to = "/.netlify/functions/share?book=:book"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

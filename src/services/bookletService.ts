@@ -32,10 +32,33 @@ function sanitizeUrl(url?: string): string | undefined {
   return trimmed.slice(0, 1000);
 }
 
+const VALID_ALIGNMENTS = new Set(['left', 'center', 'right']);
+const VALID_FONTS = new Set(['serif', 'sans']);
+const VALID_SIZES = new Set(['sm', 'md', 'lg']);
+const VALID_TEXT_THEMES = new Set(['light', 'dark', 'gold', 'card-light', 'card-dark']);
+const VALID_PAGE_BGS = new Set(['paper', 'white', 'cream', 'sage', 'navy', 'charcoal']);
+
+function sanitizeHexColor(val?: string): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizeFontSizePx(val?: number): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return Math.round(Math.max(8, Math.min(120, val)) * 10) / 10;
+}
+
 function sanitizePagesForFirestore(pages: BookPage[]): BookPage[] {
   return pages.slice(0, 24).map((page, idx) => {
     const cleanLayout: BookPage['layout'] =
-      page.layout === 'video' ? 'video' : page.layout === 'cover' ? 'cover' : 'image';
+      page.layout === 'video'
+        ? 'video'
+        : page.layout === 'cover'
+          ? 'cover'
+          : page.layout === 'text'
+            ? 'text'
+            : 'image';
     const clean: BookPage = {
       id: (page.id || `page-${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `page-${idx + 1}`,
       layout: cleanLayout,
@@ -56,8 +79,128 @@ function sanitizePagesForFirestore(pages: BookPage[]): BookPage[] {
     if (typeof page.logoScale === 'number' && Number.isFinite(page.logoScale)) {
       clean.logoScale = Math.round(Math.max(10, Math.min(100, page.logoScale)) * 10) / 10;
     }
+
+    const heading = typeof page.textHeading === 'string' ? page.textHeading.trim().slice(0, 160) : '';
+    const rawBody = typeof page.textBody === 'string' ? page.textBody.slice(0, 4000) : '';
+    const hasBody = rawBody.trim().length > 0;
+    if (heading) clean.textHeading = heading;
+    if (hasBody) clean.textBody = rawBody;
+
+    const hasAnyText = cleanLayout === 'text' || Boolean(heading) || hasBody;
+    if (hasAnyText) {
+      if (page.textAlign && VALID_ALIGNMENTS.has(page.textAlign)) {
+        clean.textAlign = page.textAlign;
+      }
+      if (page.textFont && VALID_FONTS.has(page.textFont)) {
+        clean.textFont = page.textFont;
+      }
+      if (page.textSize && VALID_SIZES.has(page.textSize)) {
+        clean.textSize = page.textSize;
+      }
+      const cleanPageSizePx = sanitizeFontSizePx(page.textFontSizePx);
+      if (cleanPageSizePx !== undefined) {
+        clean.textFontSizePx = cleanPageSizePx;
+      }
+      const cleanPageColor = sanitizeHexColor(page.textColor);
+      if (cleanPageColor) {
+        clean.textColor = cleanPageColor;
+      }
+      const cleanPageFontUrl = sanitizeUrl(page.customFontUrl);
+      if (cleanPageFontUrl) {
+        clean.customFontUrl = cleanPageFontUrl;
+        if (typeof page.customFontName === 'string' && page.customFontName.trim()) {
+          clean.customFontName = page.customFontName.trim().slice(0, 80);
+        }
+      }
+      if (cleanLayout === 'text') {
+        if (page.pageBg && VALID_PAGE_BGS.has(page.pageBg)) {
+          clean.pageBg = page.pageBg;
+        }
+      }
+      if (typeof page.textX === 'number' && Number.isFinite(page.textX)) {
+        clean.textX = Math.round(Math.max(0, Math.min(100, page.textX)) * 10) / 10;
+      }
+      if (typeof page.textY === 'number' && Number.isFinite(page.textY)) {
+        clean.textY = Math.round(Math.max(0, Math.min(100, page.textY)) * 10) / 10;
+      }
+      if (cleanLayout !== 'text' && page.textTheme && VALID_TEXT_THEMES.has(page.textTheme)) {
+        clean.textTheme = page.textTheme;
+      }
+    }
+
+    if (Array.isArray(page.textBlocks) && page.textBlocks.length > 0) {
+      const cleanBlocks = page.textBlocks
+        .slice(0, 12)
+        .map((block, bIdx) => {
+          const textVal = typeof block?.text === 'string' ? block.text.slice(0, 2000) : '';
+          if (!textVal.trim()) return null;
+          const sanitized: NonNullable<BookPage['textBlocks']>[number] = {
+            id:
+              (typeof block.id === 'string' ? block.id : `txt-${bIdx + 1}`)
+                .replace(/[^a-zA-Z0-9_-]/g, '')
+                .slice(0, 64) || `txt-${bIdx + 1}`,
+            text: textVal,
+            x:
+              typeof block.x === 'number' && Number.isFinite(block.x)
+                ? Math.round(Math.max(0, Math.min(100, block.x)) * 10) / 10
+                : 50,
+            y:
+              typeof block.y === 'number' && Number.isFinite(block.y)
+                ? Math.round(Math.max(0, Math.min(100, block.y)) * 10) / 10
+                : 50,
+          };
+          if (typeof block.width === 'number' && Number.isFinite(block.width)) {
+            sanitized.width = Math.round(Math.max(15, Math.min(100, block.width)) * 10) / 10;
+          }
+          if (block.align && VALID_ALIGNMENTS.has(block.align)) {
+            sanitized.align = block.align;
+          }
+          if (block.font && VALID_FONTS.has(block.font)) {
+            sanitized.font = block.font;
+          }
+          if (block.size && VALID_SIZES.has(block.size)) {
+            sanitized.size = block.size;
+          }
+          const cleanSizePx = sanitizeFontSizePx(block.fontSizePx);
+          if (cleanSizePx !== undefined) {
+            sanitized.fontSizePx = cleanSizePx;
+          }
+          const cleanColor = sanitizeHexColor(block.color);
+          if (cleanColor) {
+            sanitized.color = cleanColor;
+          }
+          const cleanFontUrl = sanitizeUrl(block.customFontUrl);
+          if (cleanFontUrl) {
+            sanitized.customFontUrl = cleanFontUrl;
+            if (typeof block.customFontName === 'string' && block.customFontName.trim()) {
+              sanitized.customFontName = block.customFontName.trim().slice(0, 80);
+            }
+          }
+          if (block.theme && VALID_TEXT_THEMES.has(block.theme)) {
+            sanitized.theme = block.theme;
+          }
+          return sanitized;
+        })
+        .filter((b): b is NonNullable<typeof b> => Boolean(b));
+      if (cleanBlocks.length > 0) {
+        clean.textBlocks = cleanBlocks;
+      }
+    }
+
     return clean;
   });
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    code.includes('permission-denied') ||
+    msg.toLowerCase().includes('missing or insufficient permissions')
+  );
 }
 
 function generateShareId(): string {
@@ -174,17 +317,25 @@ export async function saveSharedBooklet(params: {
   }
 
   const localOnlyIdx = params.pages.findIndex((p) => {
-    const urlsToCheck =
-      p.layout === 'video'
+    const blockFontUrls = Array.isArray(p.textBlocks)
+      ? p.textBlocks.map((b) => b.customFontUrl)
+      : [];
+    const urlsToCheck = [
+      ...(p.layout === 'video'
         ? [p.videoUrl]
         : p.layout === 'cover'
           ? [p.imageUrl, p.logoUrl]
-          : [p.imageUrl];
+          : p.layout === 'text'
+            ? []
+            : [p.imageUrl]),
+      p.customFontUrl,
+      ...blockFontUrls,
+    ];
     return urlsToCheck.some((u) => Boolean(u && (u.startsWith('blob:') || u.startsWith('data:'))));
   });
   if (localOnlyIdx !== -1) {
     throw new Error(
-      `Page ${localOnlyIdx + 1} uses a local device file preview that cannot be opened from a share link. Paste a public image, logo, or video URL on Page ${localOnlyIdx + 1} before sharing.`
+      `Page ${localOnlyIdx + 1} uses a local device file preview that cannot be opened from a share link. Re-upload or paste a public URL on Page ${localOnlyIdx + 1} before sharing.`
     );
   }
 
@@ -199,6 +350,18 @@ export async function saveSharedBooklet(params: {
     Boolean(params.existingId) &&
     Boolean(params.existingOwnerId) &&
     params.existingOwnerId === user.uid;
+
+  const buildPermissionHelpMessage = (op: 'create' | 'update', docId: string, rawErr: unknown) => {
+    const rawCode =
+      typeof rawErr === 'object' && rawErr !== null && 'code' in rawErr
+        ? String((rawErr as { code?: unknown }).code || '')
+        : '';
+    const p0Json = JSON.stringify(sanitizedPages[0] || {}).slice(0, 500);
+    const p1Keys = Object.keys(sanitizedPages[1] || {}).join(',');
+    const detail = `[op=${op}, doc=${docId}, uid=${user.uid}, verified=${String(user.emailVerified)}, code=${rawCode || 'permission-denied'}, titleLen=${cleanTitle.length}, pagesCount=${sanitizedPages.length}, page1Keys=${p1Keys}, page0=${p0Json}]`;
+    console.error('Firestore save permission-denied details:', detail, rawErr);
+    return 'Your Firebase Firestore rules need the updated firestore.rules (using block[\'size\'] for text boxes). Copy the updated firestore.rules into Firebase Console -> Firestore Database -> Rules and click Publish.';
+  };
 
   if (canUpdateExisting && params.existingId) {
     const path = `booklets/${params.existingId}`;
@@ -216,6 +379,9 @@ export async function saveSharedBooklet(params: {
         updatedAtMs: Date.now(),
       };
     } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        throw new Error(buildPermissionHelpMessage('update', params.existingId, error));
+      }
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
@@ -238,6 +404,9 @@ export async function saveSharedBooklet(params: {
       updatedAtMs: Date.now(),
     };
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(buildPermissionHelpMessage('create', newId, error));
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -394,14 +563,34 @@ function toFullUrl(rawUrl: string): string {
   }
 }
 
+export type UploadedAssetKind = 'image' | 'video' | 'font';
+
+function inferUploadKind(file: File): UploadedAssetKind {
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type.startsWith('font/') || /\.(ttf|otf|woff2?)$/i.test(file.name)) {
+    return 'font';
+  }
+  return 'image';
+}
+
+function resolveUploadContentType(file: File, kind: UploadedAssetKind): string {
+  if (file.type) return file.type;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.otf')) return 'font/otf';
+  return kind === 'video' ? 'video/mp4' : 'image/png';
+}
+
 async function uploadToFirebaseStorageFallback(
   file: File,
-  kind: 'image' | 'video'
-): Promise<{ url: string; kind: 'image' | 'video'; isLocalPreview: boolean }> {
+  kind: UploadedAssetKind
+): Promise<{ url: string; kind: UploadedAssetKind; isLocalPreview: boolean }> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error(
-      'Upload server is unavailable here. Sign in with Google to save media to cloud storage, or paste a public URL.'
+      'Upload server is unavailable here. Sign in with Google to save media/fonts to cloud storage, or paste a public URL.'
     );
   }
   const safeName =
@@ -413,7 +602,7 @@ async function uploadToFirebaseStorageFallback(
   const storagePath = `uploads/${user.uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`;
   const storageRef = ref(storage, storagePath);
   await uploadBytes(storageRef, file, {
-    contentType: file.type || (kind === 'video' ? 'video/mp4' : 'image/png'),
+    contentType: resolveUploadContentType(file, kind),
   });
   const url = await getDownloadURL(storageRef);
   return { url, kind, isLocalPreview: false };
@@ -422,8 +611,8 @@ async function uploadToFirebaseStorageFallback(
 export async function uploadMediaFile(
   file: File,
   options?: { skipCloudFallback?: boolean }
-): Promise<{ url: string; kind: 'image' | 'video'; isLocalPreview: boolean }> {
-  const kind: 'image' | 'video' = file.type.startsWith('video/') ? 'video' : 'image';
+): Promise<{ url: string; kind: UploadedAssetKind; isLocalPreview: boolean }> {
+  const kind: UploadedAssetKind = inferUploadKind(file);
   const skipCloudFallback = options?.skipCloudFallback ?? false;
 
   const formData = new FormData();
@@ -448,7 +637,7 @@ export async function uploadMediaFile(
 
   if (response.status === 413) {
     throw new Error(
-      'File is too large for Netlify upload (max 5.5 MB). Use a smaller clip or paste a YouTube / public MP4 URL.'
+      'File is too large for Netlify upload (max 5.5 MB). Use a smaller file or paste a public URL.'
     );
   }
 
@@ -465,10 +654,10 @@ export async function uploadMediaFile(
     return uploadToFirebaseStorageFallback(file, kind);
   }
 
-  let parsed: { url?: string; kind?: 'image' | 'video'; error?: string } | null = null;
+  let parsed: { url?: string; kind?: UploadedAssetKind; error?: string } | null = null;
   if (trimmed.length > 0) {
     try {
-      parsed = JSON.parse(trimmed) as { url?: string; kind?: 'image' | 'video'; error?: string };
+      parsed = JSON.parse(trimmed) as { url?: string; kind?: UploadedAssetKind; error?: string };
     } catch {
       if (!response.ok) {
         throw new Error(`Upload failed (HTTP ${response.status}).`);
@@ -489,7 +678,7 @@ export async function uploadMediaFile(
   }
 
   if (!parsed?.url || !parsed?.kind) {
-    throw new Error(parsed?.error || 'Upload response was missing media details.');
+    throw new Error(parsed?.error || 'Upload response was missing file details.');
   }
 
   return { url: toFullUrl(parsed.url), kind: parsed.kind, isLocalPreview: false };

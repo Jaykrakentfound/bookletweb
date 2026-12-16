@@ -169,6 +169,9 @@ function parseFirestorePages(fields) {
     .map((entry) => {
       const f = entry?.mapValue?.fields;
       if (!f || typeof f !== 'object') return null;
+      const firstBlockText = readFirestoreString(
+        f.textBlocks?.arrayValue?.values?.[0]?.mapValue?.fields?.text
+      );
       return {
         id: readFirestoreString(f.id) || '',
         layout: readFirestoreString(f.layout) || 'image',
@@ -176,6 +179,8 @@ function parseFirestorePages(fields) {
         imageUrl: readFirestoreString(f.imageUrl),
         videoUrl: readFirestoreString(f.videoUrl),
         logoUrl: readFirestoreString(f.logoUrl),
+        textHeading: readFirestoreString(f.textHeading),
+        textBody: readFirestoreString(f.textBody) || firstBlockText,
       };
     })
     .filter(Boolean);
@@ -329,10 +334,14 @@ export async function fetchBookletShareMeta(bookId, origin) {
     const pages = parseFirestorePages(fields);
     const cover = await resolveVerifiedCoverImage(pages, safeOrigin);
     const pageCountText = pages.length > 0 ? `${pages.length}-page interactive booklet` : 'Interactive booklet';
+    const firstSnippet = (pages[0]?.textHeading || pages[0]?.textBody || '').replace(/\s+/g, ' ').trim().slice(0, 110);
+    const description = firstSnippet
+      ? `${firstSnippet} · Open "${rawTitle}" (${pageCountText}) on bookletweb.`
+      : `Open "${rawTitle}" (${pageCountText}) on bookletweb.`;
 
     return {
       title: `${rawTitle} — bookletweb`,
-      description: `Open "${rawTitle}" (${pageCountText}) on bookletweb.`,
+      description,
       imageUrl: cover.url,
       imageType: cover.type || 'image/jpeg',
       imageWidth: cover.width ?? null,

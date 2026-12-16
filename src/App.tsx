@@ -32,6 +32,7 @@ export default function App({
   const [pages, setPages] = useState<BookPage[]>(INITIAL_BOOKLET.pages);
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [selectedEditIndex, setSelectedEditIndex] = useState(0);
+  const [selectedTextBlockId, setSelectedTextBlockId] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [bookSessionKey, setBookSessionKey] = useState(0);
   const [readerView, setReaderView] = useState<'single' | 'pdf'>('single');
@@ -362,7 +363,7 @@ export default function App({
                     pdfPageRefs.current[idx] = el;
                   }}
                   data-pdf-index={idx}
-                  className="w-full aspect-[4/5] rounded-xs overflow-hidden ring-1 ring-stone-300/70 shadow-[0_10px_28px_rgba(28,25,23,0.1)] bg-[#fbf8f1]"
+                  className="w-full aspect-[4/5] rounded-xs overflow-hidden ring-1 ring-stone-300/70 shadow-[0_10px_28px_rgba(28,25,23,0.1)] bg-white"
                 >
                   <BookPageView
                     page={page}
@@ -492,7 +493,15 @@ export default function App({
             initialPage={0}
             isMuted={false}
             isCoverEditable={isDrawerOpen}
-            onUpdateCoverLogo={(pageId, patch) => {
+            selectedTextBlockId={selectedTextBlockId}
+            onSelectTextBlock={(pageId, blockId) => {
+              const idx = pages.findIndex((p) => p.id === pageId);
+              if (idx >= 0) {
+                setSelectedEditIndex(idx);
+              }
+              setSelectedTextBlockId(blockId);
+            }}
+            onUpdatePage={(pageId, patch) => {
               setPages((prev) =>
                 prev.map((p) => (p.id === pageId ? { ...p, ...patch } : p))
               );
@@ -507,6 +516,7 @@ export default function App({
         pages={pages}
         bookletTitle={bookletTitle}
         selectedPageIndex={selectedEditIndex}
+        selectedTextBlockId={selectedTextBlockId}
         sharedId={sharedId}
         sharedOwnerId={sharedOwnerId}
         authReady={authReady}
@@ -517,6 +527,7 @@ export default function App({
         authError={authError}
         onClose={() => setIsDrawerOpen(false)}
         onSelectPage={setSelectedEditIndex}
+        onSelectTextBlock={setSelectedTextBlockId}
         onJumpToPageInBook={(idx) => flipBookRef.current?.flipToPage(idx)}
         onUpdatePages={setPages}
         onUpdateTitle={setBookletTitle}
